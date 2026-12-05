@@ -9,12 +9,12 @@ Setup: pytest's own source (`_pytest`, 78 files, 2,305 chunks), laptop CPU (Ryze
 | Model | Dims | Max tokens | Speed | Chunks truncated | Quick queries (file rank) |
 |---|---|---|---|---|---|
 | `BAAI/bge-small-en-v1.5` | 384 | 512 | 64 ms/chunk (148-159 s total) | 170 (7.4%) | #1 in 4 of 5, #2 in 1 |
-| `Alibaba-NLP/gte-modernbert-base` | 768 | 1024 (up to 8192) | not measured yet | not measured yet | not measured yet |
+| `Alibaba-NLP/gte-modernbert-base` | 768 | 1024 (up to 8192) | **1,700 ms/chunk** (200 chunks in 341 s; stopped) | 42 (1.8%) | not measured (run stopped) |
 
 Token lengths of chunks: median 125, p90 435, max 4,695.
 
 Quick queries (hand-written, 5 total): "skip a test when a condition is true" → `skipping.py` ranked #2 (`doctest.py` #1); the other four ranked #1.
 
-Decision: `bge-small` is the default for now. It works, it's fast, and it's already downloaded. The gte-modernbert weights (298 MB) download at ~150 KB/s on this connection, so the comparison moves to Day 6, where it can be judged on recall@k instead of 5 hand-written queries.
+Decision: `bge-small` is the default. gte-modernbert truncates far fewer chunks (1.8% vs 7.4%) but is ~27x slower on this CPU: pytest alone would take ~65 min, and a ~10k-chunk GSoC repo ~5 hours. The full run was stopped after 200 chunks. Revisit only if the Day 6 eval shows truncation is costing recall; cheaper options to try then: gte at 512 tokens, or its int8 ONNX export (150 MB).
 
 Cache check: re-running with all 2,305 chunks cached took 0.0 s with no model load. After editing one function's docstring in a copy of pytest, exactly 1 chunk was re-embedded (27 s, almost all model startup).
