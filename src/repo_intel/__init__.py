@@ -11,6 +11,10 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("chunk", help="print chunk statistics for a repo").add_argument("path")
     commands.add_parser("embed", help="embed every chunk of a repo (cached)").add_argument("path")
+    search_parser = commands.add_parser("search", help="find the code most relevant to a query")
+    search_parser.add_argument("path")
+    search_parser.add_argument("query")
+    search_parser.add_argument("-k", type=int, default=10, help="number of results (default 10)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
@@ -20,6 +24,8 @@ def main() -> None:
         print_chunk_stats(chunks)
     elif args.command == "embed":
         embed(chunks)
+    elif args.command == "search":
+        search(chunks, args.query, args.k)
 
 
 def print_chunk_stats(chunks):
@@ -45,3 +51,26 @@ def embed(chunks):
     start = time.perf_counter()
     vectors = embedder.embed_chunks(chunks)
     print(f"done in {time.perf_counter() - start:.1f}s -> matrix {vectors.shape}")
+
+
+def search(chunks, query, k):
+    from repo_intel.embedder import Embedder
+    from repo_intel.search import search_chunks, search_files
+
+    embedder = Embedder()
+    vectors = embedder.embed_chunks(chunks)  # cached after the first run
+    query_vector = embedder.embed_query(query)
+
+    start = time.perf_counter()
+    file_hits = search_files(query_vector, chunks, vectors, k)
+    chunk_hits = search_chunks(query_vector, chunks, vectors, k)
+    search_ms = 1000 * (time.perf_counter() - start)
+
+    print(f"Top {k} files ({len(chunks)} chunks searched in {search_ms:.1f} ms):")
+    for rank, hit in enumerate(file_hits, 1):
+        print(f"  {rank:>2}. {hit.score:.3f}  {hit.file_path}  (best: {hit.best_chunk.name})")
+
+    print(f"\nTop {k} chunks:")
+    for rank, hit in enumerate(chunk_hits, 1):
+        c = hit.chunk
+        print(f"  {rank:>2}. {hit.score:.3f}  {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
