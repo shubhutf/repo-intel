@@ -31,8 +31,8 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
    - Vector search, top-k
    - Later: hybrid search (BM25 + dense), reranking, incremental re-indexing on new commits
 2. **GenAI: plan generation**: retrieved code + issue → structured plan (files, functions, reasoning, steps). Validate that every file the LLM mentions actually exists (catch hallucinations).
-3. **AI agent**: upgrade from one-shot retrieval to an agent loop with tools (`search_code`, `read_file`, `find_references`, `list_directory`) so it can follow call chains. Must be compared against one-shot RAG on the same eval set.
-4. **MCP server**: expose `search_code` and `plan_for_issue` so Claude Code, Cursor, etc. can use the engine. Shubham will use this during GSoC.
+3. **MCP server**: expose `search_code` and `plan_for_issue` so Claude Code, Cursor, etc. can use the engine. Shubham will use this during GSoC. (Moved before the agent on 2026-12-05 so a usable v1 exists by ~Christmas.)
+4. **AI agent**: upgrade from one-shot retrieval to an agent loop with tools (`search_code`, `read_file`, `find_references`, `list_directory`) so it can follow call chains. Must be compared against one-shot RAG on the same eval set.
 5. Later features (only after v1 is shipped): PR reviewer with repo-specific convention memory (GitHub App), dependency breaking-change assistant.
 
 ## Evaluation (this is what makes the project defensible)
@@ -45,6 +45,7 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 
 ## Timeline
 - Usable v1 (RAG + plan generation + MCP server) by mid-January 2027, when Shubham starts GSoC contributions.
+- Rough plan (~22 working days, ~5 sessions/week): Days 2-10 RAG (embeddings, vector search, eval dataset, baseline, hybrid, reranking, incremental indexing), Days 11-13 plan generation, Days 14-15 MCP server (v1, ~Christmas), Days 16-19 agent, Days 20-22 polish & ship (~Jan 8-10). Days 4-5 (eval mining) are the biggest schedule risk.
 
 ## Daily progress tracker (Notion)
 - Page: "Repo Intel — Project Tracker" → inline database "Daily Log"
