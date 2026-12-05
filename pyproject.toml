@@ -1,0 +1,22 @@
+[project]
+name = "repo-intel"
+version = "0.1.0"
+description = "Given a GitHub issue, find where in an unfamiliar codebase the change needs to go."
+readme = "README.md"
+authors = [
+    { name = "shubhutf", email = "192350605+shubhutf@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+repo-intel = "repo_intel:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
