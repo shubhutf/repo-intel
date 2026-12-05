@@ -7,7 +7,10 @@ authors = [
     { name = "shubhutf", email = "192350605+shubhutf@users.noreply.github.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",
+    "sentence-transformers>=6.3.0",
+]
 
 [project.scripts]
 repo-intel = "repo_intel:main"
