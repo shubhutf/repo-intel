@@ -1,0 +1,65 @@
+import numpy as np
+
+from repo_intel.chunker import Chunk
+from repo_intel.search import search_chunks, search_files, top_k_indices
+
+
+def unit(*values):
+    v = np.array(values, dtype=np.float32)
+    return v / np.linalg.norm(v)
+
+
+def chunk(file_path, name):
+    return Chunk(file_path, name, "function", 1, 2, f"def {name}(): pass")
+
+
+# Three files; vectors point in different directions in 3D.
+CHUNKS = [
+    chunk("auth.py", "login"),
+    chunk("auth.py", "logout"),
+    chunk("db.py", "connect"),
+    chunk("ui.py", "render"),
+]
+VECTORS = np.stack([unit(1, 0, 0), unit(0.8, 0.6, 0), unit(0, 1, 0), unit(0, 0, 1)])
+
+
+def test_top_k_returns_best_first():
+    scores = np.array([0.1, 0.9, 0.5, 0.7, 0.3])
+    assert top_k_indices(scores, 3).tolist() == [1, 3, 2]
+
+
+def test_top_k_matches_a_full_sort():
+    scores = np.random.default_rng(0).random(1000)
+    assert top_k_indices(scores, 10).tolist() == np.argsort(-scores)[:10].tolist()
+
+
+def test_top_k_handles_k_larger_than_n_and_zero():
+    scores = np.array([0.2, 0.8])
+    assert top_k_indices(scores, 5).tolist() == [1, 0]
+    assert top_k_indices(scores, 0).tolist() == []
+
+
+def test_search_chunks_ranks_by_cosine_similarity():
+    hits = search_chunks(unit(1, 0.1, 0), CHUNKS, VECTORS, k=2)
+    assert [h.chunk.name for h in hits] == ["login", "logout"]
+    assert hits[0].score > hits[1].score
+
+
+def test_scores_are_cosine_similarities():
+    hits = search_chunks(unit(1, 0, 0), CHUNKS, VECTORS, k=4)
+    scores = {h.chunk.name: round(h.score, 3) for h in hits}
+    assert scores == {"login": 1.0, "logout": 0.8, "connect": 0.0, "render": 0.0}
+
+
+def test_search_files_scores_a_file_by_its_best_chunk():
+    hits = search_files(unit(0, 1, 0), CHUNKS, VECTORS, k=3)
+    assert [h.file_path for h in hits] == ["db.py", "auth.py", "ui.py"]
+    auth = hits[1]
+    assert auth.best_chunk.name == "logout"  # logout (0.6) beats login (0.0)
+    assert round(auth.score, 3) == 0.6
+
+
+def test_search_files_lists_each_file_once():
+    hits = search_files(unit(1, 0, 0), CHUNKS, VECTORS, k=10)
+    paths = [h.file_path for h in hits]
+    assert len(paths) == len(set(paths)) == 3

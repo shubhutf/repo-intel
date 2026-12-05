@@ -17,4 +17,22 @@ Quick queries (hand-written, 5 total): "skip a test when a condition is true" â†
 
 Decision: `bge-small` is the default. gte-modernbert truncates far fewer chunks (1.8% vs 7.4%) but is ~27x slower on this CPU: pytest alone would take ~65 min, and a ~10k-chunk GSoC repo ~5 hours. The full run was stopped after 200 chunks. Revisit only if the Day 6 eval shows truncation is costing recall; cheaper options to try then: gte at 512 tokens, or its int8 ONNX export (150 MB).
 
-Cache check: re-running with all 2,305 chunks cached took 0.0 s with no model load. After editing one function's docstring in a copy of pytest, exactly 1 chunk was re-embedded (27 s, almost all model startup).
+## 2026-12-06: Vector search, first look (sanity check, not an eval)
+
+Exact NumPy search (dot product + argpartition) over pytest's 2,305 bge-small vectors. Five hand-written bug-report-style queries, file-level ranking (file score = best chunk score):
+
+| Query (shortened) | Likely right file | Rank |
+|---|---|---|
+| skipped even though skipif condition is false | `skipping.py` | 1 |
+| junitxml missing time attribute | `junitxml.py` | 1 (0.80 vs 0.68 for #2) |
+| session fixture re-created per module | `fixtures.py` | 1 |
+| assertion rewriting doesn't show dict values | `assertion/rewrite.py`, `assertion/util.py` | 1 and 4 |
+| UnicodeDecodeError on non-utf-8 conftest.py | `config/__init__.py` | 3, top 5 all within 0.02 |
+
+Timing: search 2 ms, query embedding ~20 ms, but process startup (import torch + load model) ~15-20 s. The MCP server must keep the model loaded between calls.
+
+Notes: the weakest query is the one built around exact identifiers (`UnicodeDecodeError`, `utf-8`, `conftest.py`). Dense embeddings match meaning, not exact tokens; this is what BM25 / hybrid search (Day 7) should fix. Cosine scores sit in a narrow band (0.67-0.83), so they rank results but can't be used as an absolute "is this relevant" threshold.
+
+## Cache check (Day 2)
+
+Re-running with all 2,305 chunks cached took 0.0 s with no model load. After editing one function's docstring in a copy of pytest, exactly 1 chunk was re-embedded (27 s, almost all model startup).
