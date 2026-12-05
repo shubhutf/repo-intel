@@ -1,0 +1,75 @@
+"""Evaluation data and metrics: issues with known answers, a fixed dev/test split, recall@k.
+
+Ground truth: for each GitHub issue, the files changed by the merged PR that fixed it.
+The repo must be indexed at the PR's *base commit* (the code before the fix); indexing
+today's code would leak the answer into the search index.
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# "diff --git a/path b/path" starts each file's section of a unified diff.
+DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
+
+
+@dataclass
+class EvalInstance:
+    instance_id: str  # e.g. "django__django-11099"
+    repo: str  # e.g. "django/django"
+    base_commit: str  # the commit the fix was made on: index the repo at exactly this commit
+    problem_statement: str  # the issue text: the only input search is allowed to see
+    gold_files: list[str]  # files the fix changed that already existed at base_commit
+    new_files: list[str]  # files the fix created: impossible to retrieve, reported separately
+
+
+def parse_changed_files(patch: str) -> tuple[list[str], list[str]]:
+    """Split the files in a unified diff into (existing files changed, newly created files)."""
+    changed, created = [], []
+    lines = patch.splitlines()
+    for i, line in enumerate(lines):
+        match = DIFF_HEADER.match(line)
+        if not match:
+            continue
+        old_path = match.group(1)
+        # A new file's header is followed by "new file mode ..." before the next header.
+        is_new = i + 1 < len(lines) and lines[i + 1].startswith("new file mode")
+        (created if is_new else changed).append(old_path)
+    return changed, created
+
+
+def load_swebench(parquet_path: str | Path) -> list[EvalInstance]:
+    """Load SWE-bench (or SWE-bench Lite) instances from its parquet file.
+
+    We read only the gold `patch` (the source fix). SWE-bench keeps test changes in a
+    separate `test_patch`, which we ignore: the question is where the fix goes. We also
+    ignore `hints_text` (issue comments), which can mention the fix and leak the answer.
+    """
+    import pyarrow.parquet as pq  # dev-only dependency, only needed for evaluation
+
+    instances = []
+    for row in pq.read_table(parquet_path).to_pylist():
+        gold, new = parse_changed_files(row["patch"])
+        instances.append(
+            EvalInstance(row["instance_id"], row["repo"], row["base_commit"], row["problem_statement"], gold, new)
+        )
+    return instances
+
+
+def split_of(instance_id: str, dev_fraction: float = 1 / 3) -> str:
+    """Assign an instance to "dev" or "test" from a hash of its id.
+
+    A hash (not random.shuffle) means the split never changes: not with a new seed, not
+    with a different row order, not when instances are added. Each instance's side is fixed.
+    """
+    bucket = int(hashlib.sha256(instance_id.encode()).hexdigest(), 16) % 1000
+    return "dev" if bucket < dev_fraction * 1000 else "test"
+
+
+def recall_at_k(ranked_files: list[str], gold_files: list[str], k: int) -> float:
+    """Fraction of the gold files that appear in the top k of the ranking."""
+    if not gold_files:
+        raise ValueError("recall is undefined without gold files")
+    top_k = set(ranked_files[:k])
+    return sum(f in top_k for f in gold_files) / len(gold_files)

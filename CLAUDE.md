@@ -42,6 +42,8 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 
 ## Evaluation (this is what makes the project defensible)
 - Ground truth: mine closed GitHub issues that have linked merged PRs. The files changed in the merged PR = the correct answer.
+- Dataset (decided 2026-12-06): **SWE-bench Lite** is the main benchmark (300 issues, 12 Python repos, base commits + gold patches; single-file fixes only). Fixed split in `eval/swebench_lite_split.json`: 117 dev / 183 test, by hash of instance_id. Index each repo at the instance's `base_commit` (no leakage); query = `problem_statement` only (never `hints_text`). Report recall per repo too (django is 114/300).
+- Second set: mine issues from Shubham's GSoC target repos (multi-file fixes, non-`.py` files kept). SWE-bench strips non-Python changes from its gold patches (1 `.cfg` in 3,803 files), so it can't answer the multi-language question; the custom set must.
 - Use 3-5 real Python repos, including repos from the GSoC orgs Shubham targets.
 - Keep a held-out test split. Never tune on it.
 - Primary metric: file-level recall@k (k = 1, 3, 5, 10).
