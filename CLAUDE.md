@@ -21,6 +21,11 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 ## Stack decisions
 - **Language:** Python (backend and target repos for v1).
 - **Code parsing:** Python's built-in `ast` module for v1 (exact function/class boundaries, zero dependencies). tree-sitter later if we add multi-language support.
+- **Multi-language (decided 2026-12-05):** v1 stays Python-only. During eval mining (Days 4-5), measure what % of files changed in merged PRs are not `.py`, and report recall both on all changed files and on `.py` files only. Then:
+  - under ~15% non-`.py`: stay Python-only until after v1 ships.
+  - ~15-30%, mostly configs/templates/docs: add a plain-text chunker for those files (~half a day) before v1.
+  - over ~30%, or one language dominates (e.g. JS in a GSoC repo): tree-sitter chunker for that language right after v1, measured against the Python-only number.
+  - Python stays on `ast` even when tree-sitter is added (already tested; no measured reason to rewrite it).
 - **Budget:** ₹0. Use free tiers only (free LLM inference provider, local CPU embeddings, free vector store or plain NumPy, always-free hosting). Verify current free-tier limits before committing to a provider.
 - Start simple and scale only when measured need appears (e.g. NumPy brute-force search before a vector DB).
 
@@ -33,12 +38,7 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 2. **GenAI: plan generation**: retrieved code + issue → structured plan (files, functions, reasoning, steps). Validate that every file the LLM mentions actually exists (catch hallucinations).
 3. **MCP server**: expose `search_code` and `plan_for_issue` so Claude Code, Cursor, etc. can use the engine. Shubham will use this during GSoC. (Moved before the agent on 2026-12-05 so a usable v1 exists by ~Christmas.)
 4. **AI agent**: upgrade from one-shot retrieval to an agent loop with tools (`search_code`, `read_file`, `find_references`, `list_directory`) so it can follow call chains. Must be compared against one-shot RAG on the same eval set.
-5. Later features (only after v1 is shipped): multi-language support, PR reviewer with repo-specific convention memory (GitHub App), dependency breaking-change assistant.
-
-### Multi-language (Shubham's decision, 2026-12-06)
-- v1 is Python-only. Multi-language comes after v1 is tested on real, large PRs.
-- When mining the eval set (Days 4-5), record what % of files changed in merged PRs are not `.py`, and report recall on Python-only issues vs all issues. That number is how big the gap is and decides the priority later.
-- Planned approach: keep `ast` for Python; add a config-driven tree-sitter chunker (per-language node types, class skeletons by cutting out method bodies) plus a plain-text chunker for docs/configs/templates. Language quirks to handle: JS arrow functions assigned to variables, Go methods with receivers, Rust impl blocks. Estimated 2-3 days.
+5. Later features (only after v1 is shipped): PR reviewer with repo-specific convention memory (GitHub App), dependency breaking-change assistant.
 
 ## Evaluation (this is what makes the project defensible)
 - Ground truth: mine closed GitHub issues that have linked merged PRs. The files changed in the merged PR = the correct answer.
