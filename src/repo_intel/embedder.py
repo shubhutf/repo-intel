@@ -1,0 +1,103 @@
+"""Turn chunks into embedding vectors, with a cache so unchanged code is never embedded twice.
+
+The cache key is a hash of (model name, max token length, chunk text). If any of these
+change, the vector would change too, so a new key forces re-embedding. Keying on the
+text alone would silently mix vectors from different models after a model switch.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+
+import numpy as np
+
+from repo_intel.chunker import Chunk
+
+# bge-small: 33M params, 384 dims, reads up to 512 tokens, ~65 ms/chunk on a laptop CPU.
+# gte-modernbert-base (8192-token context, trained with code) is the candidate to compare
+# against on the eval set; see EXPERIMENTS.md.
+DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
+DEFAULT_MAX_TOKENS = 512
+DEFAULT_CACHE_DIR = Path("data/cache")
+
+
+def chunk_text(chunk: Chunk) -> str:
+    """The text we embed for a chunk: path and name carry meaning too (e.g. "skipping.py")."""
+    return f"{chunk.file_path}\n{chunk.name}\n{chunk.code}"
+
+
+class EmbeddingCache:
+    """A dict of hash -> vector, stored on disk as one .npz file."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.vectors: dict[str, np.ndarray] = {}
+        if self.path.exists():
+            data = np.load(self.path)
+            self.vectors = dict(zip(data["keys"].tolist(), data["vectors"]))
+
+    def save(self):
+        if not self.vectors:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        keys = list(self.vectors)
+        # Write to a temp file, then rename: a crash mid-write can't corrupt the existing cache.
+        temp_path = self.path.with_suffix(".tmp")
+        with open(temp_path, "wb") as file:
+            np.savez(file, keys=np.array(keys), vectors=np.stack([self.vectors[k] for k in keys]))
+        os.replace(temp_path, self.path)
+
+
+class Embedder:
+    def __init__(
+        self,
+        model_name: str = DEFAULT_MODEL,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+        cache_dir: Path = DEFAULT_CACHE_DIR,
+        model=None,  # tests pass a fake model here, so they don't download anything
+    ):
+        self.model_name = model_name
+        self.max_tokens = max_tokens
+        self._model = model
+        cache_file = model_name.replace("/", "__") + f"__{max_tokens}.npz"
+        self.cache = EmbeddingCache(Path(cache_dir) / cache_file)
+
+    @property
+    def model(self):
+        """Load the model only when something actually needs embedding (loading takes seconds)."""
+        if self._model is None:
+            from sentence_transformers import SentenceTransformer  # slow import, so do it lazily
+
+            self._model = SentenceTransformer(self.model_name, device="cpu")
+            self._model.max_seq_length = self.max_tokens
+        return self._model
+
+    def embed_chunks(self, chunks: list[Chunk]) -> np.ndarray:
+        """Return one row per chunk (unit-length vectors), embedding only chunks not in the cache."""
+        texts = [chunk_text(chunk) for chunk in chunks]
+        keys = [self._key(text) for text in texts]
+
+        # A dict keyed by hash: identical chunks (same text) are embedded only once.
+        missing = {key: text for key, text in zip(keys, texts) if key not in self.cache.vectors}
+        if missing:
+            vectors = self.model.encode(
+                list(missing.values()), batch_size=16, normalize_embeddings=True, show_progress_bar=len(missing) > 50
+            )
+            for key, vector in zip(missing, vectors):
+                self.cache.vectors[key] = vector.astype(np.float32)
+            self.cache.save()
+
+        if not keys:
+            return np.empty((0, 0), dtype=np.float32)
+        return np.stack([self.cache.vectors[key] for key in keys])
+
+    def count_cached(self, chunks: list[Chunk]) -> int:
+        """How many of these chunks already have a vector in the cache."""
+        return sum(self._key(chunk_text(chunk)) in self.cache.vectors for chunk in chunks)
+
+    def embed_query(self, query: str) -> np.ndarray:
+        """Embed a search query (e.g. an issue's text). Not cached: queries are one-off."""
+        return self.model.encode([query], normalize_embeddings=True)[0].astype(np.float32)
+
+    def _key(self, text: str) -> str:
+        return hashlib.sha256(f"{self.model_name}\n{self.max_tokens}\n{text}".encode()).hexdigest()
