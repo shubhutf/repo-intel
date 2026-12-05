@@ -33,7 +33,12 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 2. **GenAI: plan generation**: retrieved code + issue → structured plan (files, functions, reasoning, steps). Validate that every file the LLM mentions actually exists (catch hallucinations).
 3. **MCP server**: expose `search_code` and `plan_for_issue` so Claude Code, Cursor, etc. can use the engine. Shubham will use this during GSoC. (Moved before the agent on 2026-12-05 so a usable v1 exists by ~Christmas.)
 4. **AI agent**: upgrade from one-shot retrieval to an agent loop with tools (`search_code`, `read_file`, `find_references`, `list_directory`) so it can follow call chains. Must be compared against one-shot RAG on the same eval set.
-5. Later features (only after v1 is shipped): PR reviewer with repo-specific convention memory (GitHub App), dependency breaking-change assistant.
+5. Later features (only after v1 is shipped): multi-language support, PR reviewer with repo-specific convention memory (GitHub App), dependency breaking-change assistant.
+
+### Multi-language (Shubham's decision, 2026-12-06)
+- v1 is Python-only. Multi-language comes after v1 is tested on real, large PRs.
+- When mining the eval set (Days 4-5), record what % of files changed in merged PRs are not `.py`, and report recall on Python-only issues vs all issues. That number is how big the gap is and decides the priority later.
+- Planned approach: keep `ast` for Python; add a config-driven tree-sitter chunker (per-language node types, class skeletons by cutting out method bodies) plus a plain-text chunker for docs/configs/templates. Language quirks to handle: JS arrow functions assigned to variables, Go methods with receivers, Rust impl blocks. Estimated 2-3 days.
 
 ## Evaluation (this is what makes the project defensible)
 - Ground truth: mine closed GitHub issues that have linked merged PRs. The files changed in the merged PR = the correct answer.
