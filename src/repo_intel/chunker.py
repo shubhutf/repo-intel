@@ -1,0 +1,131 @@
+"""AST-aware chunking: split Python files into one chunk per function, method and class.
+
+Chunk kinds:
+- "function": a top-level function (whole source, including decorators)
+- "method":   a function defined directly inside a class (whole source)
+- "class":    a class *skeleton*: header, docstring, attributes and method
+              signatures, with method bodies replaced by `...` (the bodies
+              already live in their own "method" chunks, so we don't store them twice)
+- "module":   all top-level code that isn't a function or class
+              (imports, constants, `if __name__ == "__main__":` ...), one per file
+"""
+
+import ast
+import copy
+import logging
+import os
+import textwrap
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# Folders that never contain the repo's own source code.
+SKIP_DIRS = {"venv", "env", "__pycache__", "node_modules", "build", "dist", "site-packages"}
+
+FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+@dataclass
+class Chunk:
+    file_path: str  # relative to the repo root, always with forward slashes
+    name: str  # qualified name, e.g. "Client.fetch"; the file path for module chunks
+    kind: str  # "function", "method", "class" or "module"
+    start_line: int  # 1-based, inclusive
+    end_line: int  # 1-based, inclusive
+    code: str
+
+
+def chunk_source(source: str, file_path: str) -> list[Chunk]:
+    """Split one file's source code into chunks. Raises SyntaxError if it isn't valid Python."""
+    tree = ast.parse(source)
+    lines = source.splitlines()
+
+    chunks = []
+    module_chunk = _module_chunk(tree, lines, file_path)
+    if module_chunk is not None:
+        chunks.append(module_chunk)
+    _collect(tree.body, lines, file_path, parent="", chunks=chunks)
+    return chunks
+
+
+def chunk_repo(root: str | Path) -> list[Chunk]:
+    """Chunk every .py file under `root`. Files that fail to parse are skipped with a warning."""
+    root = Path(root)
+    chunks = []
+    for path in _python_files(root):
+        rel_path = path.relative_to(root).as_posix()
+        try:
+            source = path.read_text(encoding="utf-8-sig")  # "-sig" strips a BOM if present
+            chunks.extend(chunk_source(source, rel_path))
+        except (SyntaxError, UnicodeDecodeError, ValueError) as error:
+            # ValueError: ast.parse rejects source containing null bytes.
+            logger.warning("Skipping %s: %s", rel_path, error)
+    return chunks
+
+
+def _python_files(root: Path):
+    """Yield .py files under root in a stable order, without entering skipped folders."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        # Editing dirnames in place tells os.walk not to descend into those folders.
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        for filename in sorted(filenames):
+            if filename.endswith(".py"):
+                yield Path(dirpath) / filename
+
+
+def _collect(nodes: list[ast.stmt], lines: list[str], file_path: str, parent: str, chunks: list[Chunk]):
+    """Add a chunk for each function/class in `nodes`, recursing into class bodies."""
+    for node in nodes:
+        if isinstance(node, FUNCTION_NODES):
+            name = f"{parent}.{node.name}" if parent else node.name
+            kind = "method" if parent else "function"
+            start = _start_line(node)
+            chunks.append(Chunk(file_path, name, kind, start, node.end_lineno, _slice(lines, start, node.end_lineno)))
+            # Functions nested inside this function stay part of this chunk: no recursion.
+
+        elif isinstance(node, ast.ClassDef):
+            name = f"{parent}.{node.name}" if parent else node.name
+            start = _start_line(node)
+            chunks.append(Chunk(file_path, name, "class", start, node.end_lineno, _class_skeleton(node)))
+            _collect(node.body, lines, file_path, parent=name, chunks=chunks)
+
+
+def _module_chunk(tree: ast.Module, lines: list[str], file_path: str) -> Chunk | None:
+    """One chunk holding every top-level statement that isn't a function or class."""
+    leftovers = [node for node in tree.body if not isinstance(node, (*FUNCTION_NODES, ast.ClassDef))]
+    if not leftovers:
+        return None
+    code = "\n".join(_slice(lines, node.lineno, node.end_lineno) for node in leftovers)
+    # Note: the leftover statements may not be contiguous, so the line range can span
+    # functions/classes in between. It's a "where in the file" hint, not an exact span.
+    return Chunk(file_path, file_path, "module", leftovers[0].lineno, leftovers[-1].end_lineno, code)
+
+
+def _class_skeleton(class_node: ast.ClassDef) -> str:
+    """Return the class source with every method body replaced by `...` (docstrings kept)."""
+    skeleton = copy.deepcopy(class_node)  # don't modify the real tree
+    _strip_method_bodies(skeleton)
+    # ast.unparse turns the tree back into code. It drops comments and normalizes
+    # formatting, which is fine for a summary chunk.
+    return ast.unparse(skeleton)
+
+
+def _strip_method_bodies(class_node: ast.ClassDef):
+    for child in class_node.body:
+        if isinstance(child, FUNCTION_NODES):
+            has_docstring = ast.get_docstring(child) is not None
+            child.body = (child.body[:1] if has_docstring else []) + [ast.Expr(ast.Constant(...))]
+        elif isinstance(child, ast.ClassDef):
+            _strip_method_bodies(child)
+
+
+def _start_line(node: ast.stmt) -> int:
+    """First line of a node, counting its decorators (ast's lineno points at the `def` line)."""
+    decorators = getattr(node, "decorator_list", [])
+    return min([node.lineno] + [d.lineno for d in decorators])
+
+
+def _slice(lines: list[str], start: int, end: int) -> str:
+    """Source lines start..end (1-based, inclusive), with common indentation removed."""
+    return textwrap.dedent("\n".join(lines[start - 1 : end]))

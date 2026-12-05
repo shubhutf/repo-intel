@@ -10,8 +10,9 @@ Developers new to a codebase (open-source contributors, new hires) spend hours o
 Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfolio project for AI/startup internships. He has strong DSA/problem-solving skills (competitive programmer) and is new to GenAI, RAG, agents and MCP.
 
 ## How we work (important)
-- **Claude writes the code. Shubham makes the decisions and must understand every line.**
-- Before writing any non-trivial piece, present 2-3 options with tradeoffs and a recommendation, then let Shubham choose. Design decisions are his contribution: never make a significant one silently.
+- **Claude writes the code and makes the technical calls. Shubham must understand every line and can override any choice.**
+- Technical design choices: Claude evaluates 2-3 options and decides (Shubham's request, 2026-12-05, since he's new to this area). Never decide silently: always state the options, the choice, what was rejected and why, so he can defend it in interviews.
+- Product and scope decisions (what to build, which repos to target, priorities) stay with Shubham.
 - When a new concept comes up (embeddings, BM25, agent loops, MCP...), explain the basics briefly first, before implementing.
 - After each piece is built, explain what was done and why: what was chosen, what was rejected, and the tradeoffs. Then ask Shubham 2-3 interview-style follow-up questions ("why not X?", "what breaks if Y?", "how would you change it to do Z?"). Don't move to the next piece until he can answer.
 - Occasionally ask Shubham to make a small change himself so the code never feels foreign.
