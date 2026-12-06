@@ -25,6 +25,11 @@ SKIP_DIRS = {"venv", "env", "__pycache__", "node_modules", "build", "dist", "sit
 
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
+# Folder names that hold a project's tests. Not "test": django/test/ is library code
+# (Django's test client and TestCase), which users can need to change.
+TEST_DIRS = {"tests", "testing"}
+TEST_FILE_NAMES = {"conftest.py", "tests.py"}
+
 
 @dataclass
 class Chunk:
@@ -62,6 +67,18 @@ def chunk_repo(root: str | Path) -> list[Chunk]:
             # ValueError: ast.parse rejects source containing null bytes.
             logger.warning("Skipping %s: %s", rel_path, error)
     return chunks
+
+
+def is_test_file(file_path: str) -> bool:
+    """True for test code: anything under a tests/ or testing/ folder, test_*.py, *_test.py,
+    conftest.py and tests.py. `file_path` is relative to the repo root, with forward slashes."""
+    *folders, name = file_path.split("/")
+    return (
+        any(folder in TEST_DIRS for folder in folders)
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name in TEST_FILE_NAMES
+    )
 
 
 def _python_files(root: Path):

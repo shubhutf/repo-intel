@@ -1,6 +1,6 @@
 import textwrap
 
-from repo_intel.chunker import chunk_repo, chunk_source
+from repo_intel.chunker import chunk_repo, chunk_source, is_test_file
 
 SAMPLE = textwrap.dedent('''\
     """Sample module."""
@@ -125,3 +125,15 @@ def test_chunk_repo_skips_broken_files_and_hidden_or_venv_folders(tmp_path, capl
 
     assert [(c.file_path, c.name) for c in chunks] == [("pkg/good.py", "ok")]
     assert "pkg/broken.py" in caplog.text  # broken file was reported, not silently dropped
+
+
+def test_is_test_file():
+    assert is_test_file("tests/test_views.py")
+    assert is_test_file("sympy/core/tests/test_basic.py")
+    assert is_test_file("testing/python/approx.py")  # pytest keeps its tests in testing/
+    assert is_test_file("src/conftest.py")
+    assert is_test_file("lib/parser_test.py")
+    assert not is_test_file("django/test/client.py")  # Django's test client is library code
+    assert not is_test_file("src/_pytest/python_api.py")
+    # Known limit of a name-based rule: sympy's own test runner lives in testing/, so it's skipped too.
+    assert is_test_file("sympy/testing/runtests.py")

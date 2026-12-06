@@ -6,6 +6,7 @@ text alone would silently mix vectors from different models after a model switch
 """
 
 import hashlib
+import logging
 import os
 from pathlib import Path
 
@@ -19,6 +20,9 @@ from repo_intel.chunker import Chunk
 DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_MAX_TOKENS = 512
 DEFAULT_CACHE_DIR = Path("data/cache")
+SAVE_EVERY = 2048  # new vectors between cache saves (~2 min of embedding on a laptop CPU)
+
+logger = logging.getLogger(__name__)
 
 
 def chunk_text(chunk: Chunk) -> str:
@@ -78,14 +82,15 @@ class Embedder:
         keys = [self._key(text) for text in texts]
 
         # A dict keyed by hash: identical chunks (same text) are embedded only once.
-        missing = {key: text for key, text in zip(keys, texts) if key not in self.cache.vectors}
-        if missing:
-            vectors = self.model.encode(
-                list(missing.values()), batch_size=16, normalize_embeddings=True, show_progress_bar=len(missing) > 50
-            )
-            for key, vector in zip(missing, vectors):
+        missing = list({key: text for key, text in zip(keys, texts) if key not in self.cache.vectors}.items())
+        # Embed and save in slices: if a long run crashes or is stopped, at most one slice is lost.
+        for start in range(0, len(missing), SAVE_EVERY):
+            part = missing[start : start + SAVE_EVERY]
+            vectors = self.model.encode([text for _, text in part], batch_size=16, normalize_embeddings=True)
+            for (key, _), vector in zip(part, vectors):
                 self.cache.vectors[key] = vector.astype(np.float32)
             self.cache.save()
+            logger.info("embedded %d/%d new chunks", start + len(part), len(missing))
 
         if not keys:
             return np.empty((0, 0), dtype=np.float32)

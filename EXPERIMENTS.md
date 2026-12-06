@@ -2,6 +2,24 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Baseline (dense search) on the dev split: THE number to beat
+
+Setup: `bge-small-en-v1.5` (512 tokens), one chunk per function/method/class skeleton/module, text = path + name + code. Each repo checked out at the instance's `base_commit`; query = `problem_statement` only. Test files not indexed (rule `is_test_file`: under `tests/` or `testing/`, `test_*.py`, `*_test.py`, `conftest.py`, `tests.py`; SWE-bench gold patches never contain test files, 0/117 here). File score = best chunk score. Per-instance results: `eval/results/baseline_dev.jsonl`.
+
+| Level | n | R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|
+| File | 117 | 55.6% | 74.4% | 82.9% | 85.5% |
+| Function | 112 | 22.2% | 34.0% | 42.9% | 55.7% |
+
+Per repo (file R@1 / R@10): django (46) 54% / 80%, sympy (28) 57% / 82%, matplotlib (12) 58% / 100%, scikit-learn (9) 78% / 89%, sphinx (8) 75% / 100%, the other 7 repos (14 issues) 29% / 86%. Median gold-file rank: 1. Worst: rank 287 of 616 files.
+
+Function level: a gold chunk is the smallest function/method/class containing a line the fix changes (an insertion counts if both neighbouring old lines are inside it; a changed top-level line counts as the file's module chunk). 5 fixes only add new code (no existing chunk is the answer) and are excluded; 29 instances have 2+ gold chunks (recall = fraction found). Validated on a hand-written diff in `tests/test_evaluation.py`.
+
+Observations:
+- The gap between levels is the main finding: in 27 of 112 instances the right file is in the top 10 but none of its edited functions are. Search finds the neighbourhood, not the spot.
+- The worst file-level misses describe a symptom far from the cause: `django-10914` (uploaded file permissions; fix is a default in `conf/global_settings.py`, a constant with no code to match), `sympy-12236` (`apart()` gives a wrong result; fix is in `polys/domains/polynomialring.py`, rank 287). Following call chains (the agent, later) targets this; keyword search won't.
+- Cost: 141,370 distinct source chunks across the 117 checkouts (~2.5 h of embedding on the laptop CPU); a dry run counted them first. With test files it would have been 263k (~4.7 h). Django's 2022 `black` reformat changed almost every chunk's text, so one checkout re-embedded 4,908 chunks.
+
 ## 2026-12-06: Embedding model, first look (sanity check, not an eval)
 
 Setup: pytest's own source (`_pytest`, 78 files, 2,305 chunks), laptop CPU (Ryzen 5 7530U, no GPU). Text embedded per chunk = file path + name + code.
