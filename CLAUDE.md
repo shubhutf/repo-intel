@@ -14,6 +14,7 @@ Shubham, a 3rd-year CSE student at BIT Mesra, building this as his main portfoli
 - Technical design choices: Claude evaluates 2-3 options and decides (Shubham's request, 2026-12-05, since he's new to this area). Never decide silently: always state the options, the choice, what was rejected and why, so he can defend it in interviews.
 - Product and scope decisions (what to build, which repos to target, priorities) stay with Shubham.
 - When a new concept comes up (embeddings, BM25, agent loops, MCP...), explain the basics briefly first, before implementing.
+- After each piece of work, always end with an **"In simple words"** section: what was done and why, in plain everyday language with an analogy, no jargon (Shubham's request, 2026-12-06, after Day 4 went over his head). Go slower; one new idea at a time.
 - After each piece is built, explain what was done and why: what was chosen, what was rejected, and the tradeoffs. Then ask Shubham 2-3 interview-style follow-up questions ("why not X?", "what breaks if Y?", "how would you change it to do Z?"). Don't move to the next piece until he can answer.
 - Occasionally ask Shubham to make a small change himself so the code never feels foreign.
 - Keep code simple and readable over clever. He has to defend it in live interviews.
