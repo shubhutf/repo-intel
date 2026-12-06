@@ -2,9 +2,11 @@
 
 Usage:  uv run python eval/fetch_repos.py data/swebench/swe_lite_test.parquet dev [repo ...]
 
-Built for a slow connection:
-- Partial clone (--filter=blob:none): download the history (commits + folder listings)
-  but no file contents. Contents are fetched only when a commit is checked out.
+Built for a slow, flaky connection:
+- No full clone: each needed commit is fetched on its own (--depth=1), and with
+  --filter=blob:none, so only its folder listing comes down, no file contents.
+  Contents are fetched when the commit is checked out. A dropped connection only
+  loses one small piece, which is retried.
 - Sparse checkout of *.py only: docs, images and data files are never downloaded.
   The chunker only reads .py files, so search sees exactly the same code.
 - core.autocrlf=false: keep files byte-for-byte as in the repo (no Windows line-ending
@@ -33,12 +35,21 @@ SPLIT_FILE = Path(__file__).parent / "swebench_lite_split.json"
 RETRY_WAITS = [10, 30, 60, 120, 180]  # seconds between attempts on a flaky connection
 
 
+STEP_TIMEOUT = 600  # seconds: a git step that takes longer is assumed stuck, killed and retried
+
+
 def git(*args: str, cwd: Path | None = None) -> str:
     # http.version=HTTP/1.1: the default HTTP/2 tends to drop long transfers on a weak link.
-    result = subprocess.run(
-        ["git", "-c", "core.autocrlf=false", "-c", "http.version=HTTP/1.1", *args],
-        cwd=cwd, capture_output=True, text=True,
-    )
+    # lowSpeedLimit/Time: abort a transfer that stays under 1 KB/s for 60 s. Without these,
+    # git waits forever on a silent connection (one sphinx checkout hung for 75 minutes).
+    command = [
+        "git", "-c", "core.autocrlf=false", "-c", "http.version=HTTP/1.1",
+        "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", *args,
+    ]
+    try:
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=STEP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {' '.join(args)} timed out after {STEP_TIMEOUT}s")
     if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -62,32 +73,41 @@ def repo_dir(repo: str) -> Path:
     return REPOS_DIR / repo.replace("/", "__")
 
 
-def clone(repo: str) -> Path:
-    """Partial, sparse clone. Does nothing if the repo is already there.
+def init_repo(repo: str) -> Path:
+    """An empty local repo pointing at GitHub, set up for partial + sparse checkouts.
 
-    Clones into a temp folder and renames it at the end, so a clone that dies halfway
-    never leaves a broken folder that later looks finished.
+    We don't clone the whole history: on a weak connection one big download keeps dying
+    near the end and restarting from zero. Instead each needed commit is fetched on its
+    own (see fetch_commit), so a dropped connection only loses one small piece.
+    Repos fully cloned by an earlier version of this script are reused as they are.
     """
     path = repo_dir(repo)
     if (path / ".git").exists():
         return path
-    temp = path.with_name(path.name + ".partial")
+    temp = path.with_name(path.name + ".partial")  # renamed only when setup succeeded
     if temp.exists():
         shutil.rmtree(temp, onexc=_make_writable_and_retry)
-    temp.parent.mkdir(parents=True, exist_ok=True)
-
-    def do_clone():
-        if temp.exists():
-            shutil.rmtree(temp, onexc=_make_writable_and_retry)
-        git("clone", "--filter=blob:none", "--no-checkout", "--quiet", f"https://github.com/{repo}.git", str(temp))
-
-    with_retries(do_clone, f"clone {repo}")
+    temp.mkdir(parents=True)
+    git("init", "--quiet", cwd=temp)
+    git("remote", "add", "origin", f"https://github.com/{repo}.git", cwd=temp)
+    # Mark GitHub as a "promisor": missing file contents may be fetched from it on checkout.
+    git("config", "remote.origin.promisor", "true", cwd=temp)
+    git("config", "remote.origin.partialclonefilter", "blob:none", cwd=temp)
     git("sparse-checkout", "set", "--no-cone", "*.py", cwd=temp)
     temp.rename(path)
     return path
 
 
+def fetch_commit(path: Path, commit: str):
+    """Download one commit and its folder listing, no file contents (a no-op if we have it)."""
+    with_retries(
+        lambda: git("fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", commit, cwd=path),
+        f"fetch {commit[:10]}",
+    )
+
+
 def checkout(path: Path, commit: str):
+    """Switch to the commit. Git downloads the .py files it doesn't have yet, in one batch."""
     with_retries(lambda: git("checkout", "--quiet", "--detach", "--force", commit, cwd=path), f"checkout {commit[:10]}")
 
 
@@ -112,12 +132,12 @@ def main():
     # Smallest repos first: if something is broken, it shows up in minutes, not after django.
     for repo, instances in sorted(by_repo.items(), key=lambda kv: len(kv[1])):
         start = time.perf_counter()
-        print(f"[{repo}] cloning ({len(instances)} {split_name} instances)...", flush=True)
-        path = clone(repo)
-        print(f"[{repo}] cloned in {time.perf_counter() - start:.0f}s, {folder_mb(path / '.git'):.0f} MB", flush=True)
+        print(f"[{repo}] starting ({len(instances)} {split_name} instances)", flush=True)
+        path = init_repo(repo)
 
         for n, instance in enumerate(sorted(instances, key=lambda i: i.instance_id), 1):
             t = time.perf_counter()
+            fetch_commit(path, instance.base_commit)
             checkout(path, instance.base_commit)
             missing = [f for f in instance.gold_files if not (path / f).exists()]
             py_files = sum(1 for _ in path.rglob("*.py"))
