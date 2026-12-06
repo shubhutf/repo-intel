@@ -17,7 +17,9 @@ Function level: a gold chunk is the smallest function/method/class containing a 
 
 Observations:
 - The gap between levels is the main finding: in 27 of 112 instances the right file is in the top 10 but none of its edited functions are. Search finds the neighbourhood, not the spot.
-- The worst file-level misses describe a symptom far from the cause: `django-10914` (uploaded file permissions; fix is a default in `conf/global_settings.py`, a constant with no code to match), `sympy-12236` (`apart()` gives a wrong result; fix is in `polys/domains/polynomialring.py`, rank 287). Following call chains (the agent, later) targets this; keyword search won't.
+- Two kinds of bad misses:
+  - **Truncation:** `django-10914` (rank 53). The issue names `FILE_UPLOAD_PERMISSIONS` and the fix changes `FILE_UPLOAD_PERMISSIONS = None` in `conf/global_settings.py`. But that file is all settings, so it's one module chunk of ~4,260 tokens, and the setting sits at token ~2,500: past the model's 512-token limit, so the embedding never saw it. Fixes to try: split big module chunks into windows; BM25 (reads the whole chunk, and rewards a rare exact word like this one).
+  - **Symptom far from cause:** `sympy-12236` (`apart()` gives a wrong result; fix is in `polys/domains/polynomialring.py`, rank 287 of 616). No shared words with the fix; following call chains (the agent, later) targets this.
 - Cost: 141,370 distinct source chunks across the 117 checkouts (~2.5 h of embedding on the laptop CPU); a dry run counted them first. With test files it would have been 263k (~4.7 h). Django's 2022 `black` reformat changed almost every chunk's text, so one checkout re-embedded 4,908 chunks.
 
 ## 2026-12-06: Embedding model, first look (sanity check, not an eval)
