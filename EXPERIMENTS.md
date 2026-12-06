@@ -26,6 +26,15 @@ Full SWE-bench test set (2,294 issues) stats, from the gold patches (test change
 - Fixes that create a new file: 1.7% (impossible to retrieve; excluded from gold, counted separately).
 - Non-`.py` changed files: 1 of 3,803. **Not a real answer to the multi-language question**: SWE-bench's gold patches keep Python source only (django fixes nearly always also touch `docs/releases/*.txt`, and none appear). Must be measured on our own mined repos.
 
+## 2026-12-06/07: Repos at base commits (dev split)
+
+All 117 dev instances checked out at their `base_commit`, 12 repos; the gold file exists at the base commit in 117/117 (no broken instances). Downloaded git data: 217 MB total (319 MB with checked-out `.py` files).
+
+Fetch strategy, measured on a slow, flaky connection (~35-365 KB/s):
+- Full partial clone (`--filter=blob:none`, whole history without file contents): fine for small repos, but sphinx's single big download kept dying near the end and restarting from zero; astropy's history alone was 41 MB.
+- Per-commit fetch (`--depth=1 --filter=blob:none` per base commit, then checkout of `*.py` only): django's 46 commits = 39 MB, sympy's 28 = 36 MB, sphinx's 8 = 7 MB. A drop only loses one small piece.
+- One checkout hung silently for 75 min (git has no timeout by default). Fixed with `http.lowSpeedLimit/Time` (abort under 1 KB/s for 60 s) + a 10-min hard timeout per step, both retried. The final run needed 2 retries and no manual intervention.
+
 ## 2026-12-06: Vector search, first look (sanity check, not an eval)
 
 Exact NumPy search (dot product + argpartition) over pytest's 2,305 bge-small vectors. Five hand-written bug-report-style queries, file-level ranking (file score = best chunk score):
