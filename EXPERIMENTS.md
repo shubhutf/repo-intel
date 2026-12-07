@@ -2,6 +2,27 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Plan generation on the whole dev split, and 3 chunks per file (Day 12)
+
+All 117 dev issues, Gemini 3.5 Flash Lite, temperature 0, same search as the CLI (hybrid + BM25 windows + examples skipped). The LLM sees the issue and code from search's top 10 files and returns a JSON plan. "First file right" = the plan's first file is one the real fix changed; "first function right" = its first named function is a gold chunk (over the 112 fixes that edit an existing function). Note: this function metric counts *any* gold function at rank 1, so search's own number (28.6%) is higher than the Function R@1 in the retrieval table (23.4%), which averages over all gold functions and counts ties against us.
+
+| Evidence shown to the LLM | First file right | First function right | Made-up names | Gold function shown (ceiling) | Median time |
+|---|---|---|---|---|---|
+| (search alone, top result) | 59.0% | 28.6% | - | - | - |
+| Best chunk of each top-10 file | 73.5% | 34.8% | 0.9% (1 plan) | 38.4% | 10.2 s |
+| **Best 3 chunks of each top-10 file** | **82.1%** | **58.0%** | **0%** | 67.0% | 5.5 s |
+
+Measured first, for free: how often a gold function is among the shown chunks, for 1/2/3/4 chunks per file: 38.4% / 59.8% / 67.0% / 69.6% (code in the prompt ~4K / 7K / 10K / 13K tokens). Chose 3: 4 adds 2.6 points for 3K more tokens per call.
+
+Findings:
+- 1 chunk per file: in 6 plans the LLM named no file at all ("the snippets don't contain sqf_list..."); in 5 of them the right *file* was shown, but not the right function. The LLM was close to its ceiling (34.8% of 38.4%): the limit was the evidence, not the model.
+- 3 chunks per file, same 117 issues: file pick gained 11 and lost 1; function pick gained 30 and lost 4. More code did not confuse the model.
+- Head to head at 1 chunk per file: both right 62, LLM fixed search's miss 24, LLM broke search's hit 7.
+- Reliability: Gemini returned 503 "overloaded" 77 times (1 per file run) and 41 times (3 per file); all retried successfully. Once (`django-16046`) the reply was cut-off JSON; asking again worked, so `generate_plan` now asks once more on invalid JSON.
+- Times: the 3-per-file run was faster (5.5 s vs 10.2 s median) despite longer prompts; both runs were at different times of day, so this is server load, not the setting.
+
+`CHUNKS_PER_FILE = 3` is now the default. Results: `eval/results/plans_gemini-3.5-flash-lite_dev.jsonl` (1 per file, function fields added afterwards from the saved plans) and `plans_gemini-3.5-flash-lite_3perfile_dev.jsonl`.
+
 ## 2026-12-07: LLM provider for plan generation (Day 11)
 
 Not a quality result yet: setup for plan generation. One plan request = issue + ~10 retrieved chunks, about 6-10K tokens, so the per-minute token limit matters as much as requests per day.

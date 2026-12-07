@@ -17,9 +17,10 @@ import time
 
 from repo_intel.embedder import Embedder
 from repo_intel.engine import Searcher
+from repo_intel.evaluation import gold_chunks
 from repo_intel.llm import LLMClient, LLMError, load_config
-from repo_intel.plan import generate_plan
-from repo_intel.search import rank_files
+from repo_intel.plan import CHUNKS_PER_FILE, generate_plan, name_matches
+from repo_intel.search import rank_chunks, rank_files
 from run_eval import RESULTS_DIR, instances_by_repo
 from snapshot_chunks import load_snapshot
 
@@ -37,11 +38,13 @@ def main():
     parser.add_argument("parquet")
     parser.add_argument("split", choices=["dev", "test"])
     parser.add_argument("--limit", type=int, help="only this many instances, spread over the split")
+    parser.add_argument("--per-file", type=int, default=CHUNKS_PER_FILE, help="chunks shown per top file")
     args = parser.parse_args()
 
     config = load_config()
     client = LLMClient(config)
-    results_file = RESULTS_DIR / f"plans_{config.model.replace('/', '_')}_{args.split}.jsonl"
+    per_file = "" if args.per_file == 1 else f"_{args.per_file}perfile"  # 1 = the Day 11 file name
+    results_file = RESULTS_DIR / f"plans_{config.model.replace('/', '_')}{per_file}_{args.split}.jsonl"
     done = set()
     if results_file.exists():
         done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
@@ -56,19 +59,24 @@ def main():
     for instance in chosen:
         if instance.repo not in snapshots:
             snapshots[instance.repo] = load_snapshot(instance.repo)
-        chunks, scores = searcher.search(snapshots[instance.repo][instance.instance_id], instance.problem_statement)
+        all_chunks = snapshots[instance.repo][instance.instance_id]
+        chunks, scores = searcher.search(all_chunks, instance.problem_statement)
         search_files = [hit.file_path for hit in rank_files(chunks, scores, 10)]
+        search_first_chunk = rank_chunks(chunks, scores, 1)[0].chunk
 
         start = time.perf_counter()
         try:
-            plan = generate_plan(client, instance.problem_statement, chunks, scores)
+            plan = generate_plan(client, instance.problem_statement, chunks, scores, per_file=args.per_file)
         except LLMError as error:
             print(f"{instance.instance_id}: FAILED: {error}")
             continue
         seconds = time.perf_counter() - start
 
         gold = set(instance.gold_files)
+        gold_functions = gold_chunks(instance.patch, all_chunks)  # [] when the fix only adds new code
         llm_files = [f.path for f in plan.files]
+        named = [(f.path, name) for f in plan.files for name in f.functions]  # in the LLM's order
+        hits = [any(_is(c, path, name) for c in gold_functions) for path, name in named]
         record = {
             "instance_id": instance.instance_id,
             "gold_files": instance.gold_files,
@@ -78,6 +86,11 @@ def main():
             "llm_files": llm_files,
             "llm_first_right": bool(llm_files) and llm_files[0] in gold,
             "llm_any_right": bool(gold & set(llm_files)),
+            "gold_functions": [f"{c.file_path}::{c.name}" for c in gold_functions],
+            "gold_function_in_context": any(c in plan.context for c in gold_functions),
+            "search_first_function_right": search_first_chunk in gold_functions,
+            "llm_first_function_right": bool(hits) and hits[0],
+            "llm_any_function_right": any(hits),
             "hallucinations": plan.hallucinations,
             "summary": plan.summary,
             "functions": {f.path: f.functions for f in plan.files},
@@ -92,16 +105,30 @@ def main():
     summarize(results_file)
 
 
+def _is(chunk, path: str, llm_name: str) -> bool:
+    """Does the function the LLM named (path + name) refer to this chunk?"""
+    return chunk.file_path == path and name_matches(llm_name, chunk.name)
+
+
 def summarize(results_file):
     records = [json.loads(line) for line in results_file.read_text().splitlines()]
-    n = len(records)
-    if not n:
+    if not records:
         return
-    def pct(key):
-        return f"{100 * sum(r[key] for r in records) / n:.1f}%"
-    print(f"\n{n} plans: search #1 right {pct('search_first_right')}, LLM #1 right {pct('llm_first_right')}, "
-          f"LLM names a gold file {pct('llm_any_right')}, gold file was in the context {pct('gold_in_context')}, "
-          f"plans with a made-up name {100 * sum(bool(r['hallucinations']) for r in records) / n:.1f}%")
+
+    def pct(key, rows):
+        return f"{100 * sum(r[key] for r in rows) / len(rows):.1f}%"
+
+    print(f"\n{len(records)} plans. Files: search #1 right {pct('search_first_right', records)}, "
+          f"LLM #1 right {pct('llm_first_right', records)}, LLM names a gold file {pct('llm_any_right', records)}, "
+          f"gold file in the context {pct('gold_in_context', records)}, plans with a made-up name "
+          f"{100 * sum(bool(r['hallucinations']) for r in records) / len(records):.1f}%")
+    # Function level: only fixes that edit an existing function (as in run_eval.py).
+    with_gold = [r for r in records if r.get("gold_functions")]
+    if with_gold and "llm_first_function_right" in with_gold[0]:
+        print(f"Functions ({len(with_gold)} fixes that edit existing code): search #1 right "
+              f"{pct('search_first_function_right', with_gold)}, LLM #1 right {pct('llm_first_function_right', with_gold)}, "
+              f"LLM names a gold function {pct('llm_any_function_right', with_gold)}, "
+              f"gold function in the context {pct('gold_function_in_context', with_gold)}")
 
 
 if __name__ == "__main__":

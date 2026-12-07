@@ -25,8 +25,15 @@ CHUNKS = [
 
 def test_context_is_the_best_chunk_of_each_top_file():
     scores = np.array([0.9, 0.95, 0.1, 0.5])
-    context = select_context(CHUNKS, scores, n_files=2)
+    context = select_context(CHUNKS, scores, n_files=2, per_file=1)
     assert [c.name for c in context] == ["QuerySet.exclude", "index"]
+
+
+def test_context_can_show_several_chunks_per_file_grouped_by_file():
+    scores = np.array([0.9, 0.95, 0.1, 0.5])
+    context = select_context(CHUNKS, scores, n_files=2, per_file=3)
+    # query.py first (its best chunk scores 0.95), both its chunks best first, then views.py
+    assert [c.name for c in context] == ["QuerySet.exclude", "QuerySet.filter", "index"]
 
 
 def test_messages_hold_rules_issue_and_numbered_snippets():
@@ -84,3 +91,14 @@ def test_generate_plan_end_to_end_with_a_fake_llm():
     assert plan.files[0].path == "app/utils.py" and plan.hallucinations == []
     assert plan.context[0].name == "slugify"  # the top file's snippet was shown first
     assert sent[0]["response_format"] == {"type": "json_object"}
+
+
+def test_generate_plan_asks_again_once_after_broken_json():
+    answers = iter(['{"summary": "cut off', json.dumps({"summary": "s", "files": [], "steps": []})])
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(answers)}}]})
+
+    client = LLMClient(LLMConfig("https://llm.example/", "m", "k"), transport=httpx.MockTransport(handler))
+    plan = generate_plan(client, "issue", CHUNKS, np.array([0.1, 0.2, 0.9, 0.3]))
+    assert plan.summary == "s"

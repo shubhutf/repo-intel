@@ -16,7 +16,8 @@ from repo_intel.llm import LLMClient, LLMError
 from repo_intel.search import rank_files
 
 CONTEXT_FILES = 10  # the top 10 files: where search finds the gold file ~90% of the time (dev)
-MAX_CHUNK_CHARS = 3_000  # ~750 tokens per snippet, so 10 snippets + the issue stay ~10K tokens
+CHUNKS_PER_FILE = 3  # Day 12 (dev): the real function is shown 38% -> 67% of the time vs 1 per file
+MAX_CHUNK_CHARS = 3_000  # ~750 tokens per snippet: 10 snippets + the issue ~10K tokens, 30 ~25K
 MAX_ISSUE_CHARS = 8_000
 
 SYSTEM_PROMPT = """You help a developer who is new to a codebase fix a GitHub issue.
@@ -63,9 +64,21 @@ class Plan:
         return bad
 
 
-def select_context(chunks: list[Chunk], scores: np.ndarray, n_files: int = CONTEXT_FILES) -> list[Chunk]:
-    """The evidence: the best-scoring chunk of each of the top n files, best first."""
-    return [hit.best_chunk for hit in rank_files(chunks, scores, n_files)]
+def select_context(
+    chunks: list[Chunk], scores: np.ndarray, n_files: int = CONTEXT_FILES, per_file: int = CHUNKS_PER_FILE
+) -> list[Chunk]:
+    """The evidence: the best `per_file` chunks of each of the top n files.
+
+    Grouped by file, files in rank order, each file's chunks best first. One chunk per
+    file often shows the right file but the wrong function (the LLM then can't name it).
+    """
+    top_files = [hit.file_path for hit in rank_files(chunks, scores, n_files)]
+    by_file: dict[str, list[int]] = {path: [] for path in top_files}
+    for i in np.argsort(-scores, kind="stable"):  # every chunk, best first
+        picked = by_file.get(chunks[i].file_path)
+        if picked is not None and len(picked) < per_file:
+            picked.append(i)
+    return [chunks[i] for path in top_files for i in by_file[path]]
 
 
 def build_messages(issue: str, context: list[Chunk]) -> list[dict]:
@@ -119,13 +132,23 @@ def check_plan(data: dict, all_chunks: list[Chunk], context: list[Chunk]) -> Pla
 
 
 def _function_exists(name: str, known: set[str]) -> bool:
+    return any(name_matches(name, k) for k in known)
+
+
+def name_matches(llm_name: str, chunk_name: str) -> bool:
     """Exact match, or the LLM dropped the class ("filter" for "QuerySet.filter")."""
-    name = name.strip().removesuffix("()")
-    return name in known or any(k.endswith("." + name) for k in known)
+    name = llm_name.strip().removesuffix("()")
+    return chunk_name == name or chunk_name.endswith("." + name)
 
 
-def generate_plan(client: LLMClient, issue: str, chunks: list[Chunk], scores: np.ndarray) -> Plan:
+def generate_plan(
+    client: LLMClient, issue: str, chunks: list[Chunk], scores: np.ndarray, per_file: int = CHUNKS_PER_FILE
+) -> Plan:
     """Search results in, checked plan out."""
-    context = select_context(chunks, scores)
-    reply = client.chat(build_messages(issue, context), json_mode=True)
-    return check_plan(parse_plan(reply), chunks, context)
+    context = select_context(chunks, scores, per_file=per_file)
+    messages = build_messages(issue, context)
+    try:
+        data = parse_plan(client.chat(messages, json_mode=True))
+    except LLMError:  # broken JSON (1 in 117 on dev, a second try worked): ask once more
+        data = parse_plan(client.chat(messages, json_mode=True))
+    return check_plan(data, chunks, context)
