@@ -28,7 +28,7 @@ Details in `EXPERIMENTS.md`.
 
 ## Status
 
-Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense). Next: reranking.
+Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`). Next: splitting giant chunks, incremental re-indexing.
 
 ## Setup
 

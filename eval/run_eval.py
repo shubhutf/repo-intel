@@ -8,6 +8,7 @@ Methods:
   dense   embeddings only (the Day 6 baseline)
   bm25    keyword search only
   hybrid  both, combined with Reciprocal Rank Fusion
+  rerank  hybrid, then a cross-encoder (--reranker) re-sorts hybrid's top 100 chunks
 
 Reads the chunks saved by snapshot_chunks.py (no checkouts) and the chunk vectors in
 the embedding cache, so a full run takes minutes. The query is the issue text only.
@@ -28,11 +29,16 @@ from fetch_repos import SPLIT_FILE
 from repo_intel.bm25 import BM25, tokenize
 from repo_intel.embedder import Embedder, chunk_text
 from repo_intel.evaluation import gold_chunks, load_swebench
+from repo_intel.rerank import Reranker, rerank
 from repo_intel.search import reciprocal_rank_fusion
 from snapshot_chunks import load_snapshot
 
 KS = (1, 3, 5, 10)
-METHODS = ("dense", "bm25", "hybrid")
+METHODS = ("dense", "bm25", "hybrid", "rerank")
+RERANKERS = {  # short name (used in result file names) -> Hugging Face model
+    "minilm": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "bge": "BAAI/bge-reranker-base",
+}
 RESULTS_DIR = Path(__file__).parent / "results"
 
 
@@ -84,11 +90,11 @@ def score_instance(instance, chunks, scores: np.ndarray) -> dict:
     }
 
 
-def evaluate(groups, method: str, results_file: Path):
+def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None = None):
     done = set()
     if results_file.exists():
         done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
-    embedder = Embedder() if method in ("dense", "hybrid") else None
+    embedder = Embedder() if method in ("dense", "hybrid", "rerank") else None
 
     for repo, instances in groups:
         snapshot = load_snapshot(repo)
@@ -104,14 +110,16 @@ def evaluate(groups, method: str, results_file: Path):
                 if missing:
                     print(f"    note: {missing} chunks not in the embedding cache, embedding them now", flush=True)
                 dense = embedder.embed_chunks(chunks) @ embedder.embed_query(instance.problem_statement)
-            if method in ("bm25", "hybrid"):
+            if method in ("bm25", "hybrid", "rerank"):
                 for chunk in chunks:
                     if id(chunk) not in tokens:
                         tokens[id(chunk)] = tokenize(chunk_text(chunk))
                 bm25 = BM25([tokens[id(c)] for c in chunks]).scores(tokenize(instance.problem_statement))
 
             scores = {"dense": lambda: dense, "bm25": lambda: bm25,
-                      "hybrid": lambda: reciprocal_rank_fusion(dense, bm25)}[method]()
+                      "hybrid": lambda: reciprocal_rank_fusion(dense, bm25),
+                      "rerank": lambda: rerank(reciprocal_rank_fusion(dense, bm25), chunks,
+                                               instance.problem_statement, reranker)}[method]()
             record = score_instance(instance, chunks, scores)
             with results_file.open("a") as out:
                 out.write(json.dumps(record) + "\n")
@@ -143,6 +151,7 @@ def main():
     parser.add_argument("parquet")
     parser.add_argument("split", choices=["dev", "test"])
     parser.add_argument("--method", choices=METHODS, required=True)
+    parser.add_argument("--reranker", choices=RERANKERS, help="which cross-encoder, for --method rerank")
     parser.add_argument("--summary-only", action="store_true", help="just print the tables from saved results")
     parser.add_argument("--repos", nargs="*", help="only these repos, e.g. psf/requests")
     args = parser.parse_args()
@@ -150,12 +159,16 @@ def main():
     logging.getLogger("repo_intel").setLevel(logging.INFO)
 
     RESULTS_DIR.mkdir(exist_ok=True)
-    results_file = RESULTS_DIR / f"{args.method}_{args.split}.jsonl"
+    if (args.method == "rerank") != (args.reranker is not None):
+        parser.error("--reranker goes with --method rerank, and only with it")
+    name = f"rerank-{args.reranker}" if args.reranker else args.method
+    results_file = RESULTS_DIR / f"{name}_{args.split}.jsonl"
+    reranker = Reranker(RERANKERS[args.reranker]) if args.reranker else None
     if not args.summary_only:
         groups = instances_by_repo(args.parquet, args.split)
         if args.repos:
             groups = [(repo, instances) for repo, instances in groups if repo in args.repos]
-        evaluate(groups, args.method, results_file)
+        evaluate(groups, args.method, results_file, reranker)
     summarize(results_file)
 
 

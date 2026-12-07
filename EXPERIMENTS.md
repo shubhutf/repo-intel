@@ -2,6 +2,20 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Cross-encoder reranking (negative result: rejected)
+
+Change: rerank hybrid's top 100 chunks with a cross-encoder (`src/repo_intel/rerank.py`): the model reads issue + chunk together (512 tokens for the pair) and the shortlist is re-sorted by its score; everything below the shortlist keeps hybrid's order. Ceiling first: the gold function is in hybrid's top 20 / 50 / 100 / 200 chunks for 67.9% / 75.1% / 81.5% / 88.6% of instances, so a perfect reranker over the top 100 could lift function R@10 from 58.4% to 81.5%.
+
+| Method (dev) | n | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 | Time per issue (CPU) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Hybrid (current default)** | 117 | **53.8%** | **79.5%** | **84.6%** | **88.9%** | **20.2%** | **42.0%** | **48.7%** | **58.4%** | ~1 s |
+| + `ms-marco-MiniLM-L6-v2` (22M) | 117 | 34.2% | 59.0% | 72.6% | 85.5% | 13.7% | 23.7% | 29.1% | 38.4% | ~9 s |
+| + `bge-reranker-base` (278M) | 4 | 0% | 25% | 25% | 50% | 0% | 0% | 0% | 0% | ~55 s |
+
+Decision: **no reranking; hybrid stays the default.** MiniLM made 55 of 117 instances worse (file rank) and 14 better. bge-reranker-base was run on 4 instances only: worse on 3 of 4 (astropy-14995: file 1 -> 26, function 1 -> 100), and at ~55 s per issue the full dev run would take ~1.8 h and an interactive query (MCP) would take about a minute, which rules it out on this laptop regardless of quality. Not run on all 117: the evidence plus the latency made the 1.8 h not worth it.
+
+Why it likely fails: both models are trained on web search (MS MARCO-style question -> passage), not issue -> code; and the 512-token pair limit means a long issue plus a long function are both cut. The reranking code stays (tested, model-agnostic). Candidates to try later through the same interface: an LLM judging the shortlist (Phase 2 reads the top candidates anyway) or a reranker trained on code.
+
 ## 2026-12-07: Hybrid search (BM25 + dense, Reciprocal Rank Fusion)
 
 Change: add BM25 keyword search over the same chunks (`src/repo_intel/bm25.py`, written from scratch, standard k1=1.2, b=0.75, not tuned) and fuse it with dense search by Reciprocal Rank Fusion (score = sum of 1/(60 + rank), k=60 from the original paper, not tuned). Tokenizer is code-aware: identifiers are split on `_` and case changes and also kept whole (`FILE_UPLOAD_PERMISSIONS` -> file, upload, permissions, file_upload_permissions). Chunks per instance are now saved once (`eval/snapshot_chunks.py`, 71 MB) so each method runs over all 117 instances in minutes; `run_eval.py --method dense` reproduces the Day 6 baseline exactly (0/117 rank differences). Ties now count against us (`worst_rank`): BM25 gives thousands of chunks a score of exactly 0.
