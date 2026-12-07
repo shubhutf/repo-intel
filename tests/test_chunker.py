@@ -1,6 +1,6 @@
 import textwrap
 
-from repo_intel.chunker import chunk_repo, chunk_source, is_test_file
+from repo_intel.chunker import Chunk, chunk_repo, chunk_source, is_example_file, is_test_file, named_in, split_into_windows
 
 SAMPLE = textwrap.dedent('''\
     """Sample module."""
@@ -137,3 +137,41 @@ def test_is_test_file():
     assert not is_test_file("src/_pytest/python_api.py")
     # Known limit of a name-based rule: sympy's own test runner lives in testing/, so it's skipped too.
     assert is_test_file("sympy/testing/runtests.py")
+
+
+def test_short_chunk_is_not_split():
+    chunk = Chunk("a.py", "f", "function", 10, 12, "def f():\n    return 1\n")
+    assert split_into_windows(chunk) == [chunk]
+
+
+def test_long_function_splits_into_overlapping_windows_with_exact_lines():
+    code = "\n".join(f"    x{i} = {i}" for i in range(100))  # 100 lines of ~10 chars
+    chunk = Chunk("a.py", "f", "function", 1, 100, code)
+    windows = split_into_windows(chunk, max_chars=300, overlap_lines=5)
+    assert len(windows) > 1
+    assert all(w.name == "f" and len(w.code) <= 300 for w in windows)
+    assert windows[0].start_line == 1 and windows[-1].end_line == 100  # every line is covered
+    assert windows[1].start_line == windows[0].end_line - 4  # 5 lines shared with the previous window
+    assert windows[1].code.splitlines()[0] == code.splitlines()[windows[1].start_line - 1]
+
+
+def test_module_chunk_windows_keep_the_whole_range():
+    code = "\n".join(f"SETTING_{i} = None" for i in range(200))
+    windows = split_into_windows(Chunk("s.py", "s.py", "module", 3, 400, code), max_chars=500)
+    assert len(windows) > 1 and all((w.start_line, w.end_line) == (3, 400) for w in windows)
+    assert any("SETTING_150 = None" in w.code for w in windows)
+
+
+def test_is_example_file():
+    assert is_example_file("examples/pylab/plot.py")
+    assert is_example_file("galleries/tutorials/colors.py")
+    assert is_example_file("doc/conf.py")
+    assert not is_example_file("lib/matplotlib/colors.py")
+    assert not is_example_file("sphinx/ext/autodoc/__init__.py")  # "autodoc" is not "doc"
+
+
+def test_named_in_needs_more_than_a_bare_file_name():
+    issue = "Running examples/pylab/plot.py crashes; conf.py looks fine"
+    assert named_in(issue, "examples/pylab/plot.py")
+    assert named_in("see pylab/plot.py", "examples/pylab/plot.py")
+    assert not named_in(issue, "doc/conf.py")  # "conf.py" alone is too common to count

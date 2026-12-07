@@ -69,6 +69,39 @@ def chunk_repo(root: str | Path) -> list[Chunk]:
     return chunks
 
 
+WINDOW_CHARS = 1600  # ~400 tokens: fits the embedding model's 512-token limit with room for path + name
+WINDOW_OVERLAP_LINES = 5  # repeat a few lines between windows so no statement is only seen cut in half
+
+
+def split_into_windows(chunk: Chunk, max_chars: int = WINDOW_CHARS, overlap_lines: int = WINDOW_OVERLAP_LINES) -> list[Chunk]:
+    """Cut a long chunk into overlapping windows of whole lines, each at most ~max_chars.
+
+    Models read only the start of a long chunk (512 tokens), and BM25 discounts long chunks,
+    so a setting 2,500 tokens into a huge module chunk is effectively invisible. Windows keep
+    the chunk's name and kind: search can score a chunk as its best window. A short chunk
+    comes back unchanged, as a list of one.
+
+    Line numbers: exact for functions and methods. Class skeletons and module chunks are not
+    contiguous text in the file, so their windows keep the whole chunk's range.
+    """
+    if len(chunk.code) <= max_chars:
+        return [chunk]
+    lines = chunk.code.splitlines()
+    exact_lines = chunk.kind in ("function", "method")
+    windows, start = [], 0
+    while start < len(lines):
+        end, size = start, 0
+        while end < len(lines) and (end == start or size + len(lines[end]) + 1 <= max_chars):
+            size += len(lines[end]) + 1
+            end += 1
+        first, last = (chunk.start_line + start, chunk.start_line + end - 1) if exact_lines else (chunk.start_line, chunk.end_line)
+        windows.append(Chunk(chunk.file_path, chunk.name, chunk.kind, first, last, "\n".join(lines[start:end])))
+        if end >= len(lines):
+            break
+        start = max(end - overlap_lines, start + 1)  # always move forward, even if one line is huge
+    return windows
+
+
 def is_test_file(file_path: str) -> bool:
     """True for test code: anything under a tests/ or testing/ folder, test_*.py, *_test.py,
     conftest.py and tests.py. `file_path` is relative to the repo root, with forward slashes."""
@@ -79,6 +112,24 @@ def is_test_file(file_path: str) -> bool:
         or name.endswith("_test.py")
         or name in TEST_FILE_NAMES
     )
+
+
+# Folders of example scripts, tutorials and docs. They use the library the way bug reports
+# do (plt.figure(), ax.plot(...)), so keyword search loves them, but the fix is in the library.
+EXAMPLE_DIRS = {"examples", "example", "tutorials", "tutorial", "galleries", "gallery", "doc", "docs"}
+
+
+def is_example_file(file_path: str) -> bool:
+    """True for files under an examples/, tutorials/, galleries/ or doc(s)/ folder."""
+    *folders, _ = file_path.split("/")
+    return any(folder in EXAMPLE_DIRS for folder in folders)
+
+
+def named_in(text: str, file_path: str) -> bool:
+    """Does the text name this file? Its full path, or its last folder + file name
+    (e.g. "colors/colormapnorms.py"). The bare file name alone is too common ("conf.py")."""
+    parts = file_path.split("/")
+    return file_path in text or (len(parts) >= 2 and "/".join(parts[-2:]) in text)
 
 
 def _python_files(root: Path):

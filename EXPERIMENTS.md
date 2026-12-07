@@ -2,6 +2,20 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Index fixes (Day 9, in progress): BM25 windows + skip example scripts
+
+Measured first: 41,530 of 370k distinct chunks (11.2%) are over 512 tokens, across every kind; the longest are generated sympy `rubi` rule functions (up to 624k tokens). Windows for *dense* search would need ~55k full-length windows (~2-3 h of embedding), so the free option went first: **windows for BM25 only** (`split_into_windows`: whole lines, <= 1,600 chars ~ 400 tokens, 5 lines of overlap; a chunk scores as its best window, so the function-level metric is unchanged). Then **skip `examples/`, `tutorials/`, `galleries/`, `doc(s)/` files unless the issue names the file** (`is_example_file`, `named_in`).
+
+| Method (dev, 117) | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|---|---|---|
+| Hybrid (Day 7) | 53.8% | 79.5% | 84.6% | 88.9% | 20.2% | 42.0% | 48.7% | 58.4% |
+| + BM25 windows | 56.4% | 80.3% | 83.8% | 88.9% | 22.5% | 42.0% | 50.1% | 61.0% |
+| **+ skip examples** | **59.0%** | **82.1%** | **85.5%** | **89.7%** | **23.4%** | **42.9%** | **50.3%** | **62.6%** |
+
+- BM25 windows: the target case is fixed (`django-10914`: BM25 rank 37 -> 4, hybrid 33 -> 10). Net gain is small and mixed per instance (14 better, 13 worse, mostly by a few ranks). Kept: free, mechanism confirmed.
+- Skip examples: 10 better, 0 worse; matplotlib file R@1 16.7% -> 58.3%. Kept for now; the "named in the issue" escape never triggers on dev (unit-tested instead). Final keep/drop after checking real GSoC PRs (see CLAUDE.md known issues).
+- Still to do: move the pipeline into one shared module used by both the CLI and the eval (the CLI is still dense-only, with test files), re-run the eval through it, then decide on dense windows (2-3 h).
+
 ## 2026-12-07: Cross-encoder reranking (negative result: rejected)
 
 Change: rerank hybrid's top 100 chunks with a cross-encoder (`src/repo_intel/rerank.py`): the model reads issue + chunk together (512 tokens for the pair) and the shortlist is re-sorted by its score; everything below the shortlist keeps hybrid's order. Ceiling first: the gold function is in hybrid's top 20 / 50 / 100 / 200 chunks for 67.9% / 75.1% / 81.5% / 88.6% of instances, so a perfect reranker over the top 100 could lift function R@10 from 58.4% to 81.5%.
