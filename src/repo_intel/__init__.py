@@ -15,10 +15,19 @@ def main() -> None:
     search_parser.add_argument("path")
     search_parser.add_argument("query")
     search_parser.add_argument("-k", type=int, default=10, help="number of results (default 10)")
+    plan_parser = commands.add_parser("plan", help="write an implementation plan for an issue (needs .env)")
+    plan_parser.add_argument("path")
+    plan_parser.add_argument("issue", help="a GitHub issue link, a text file, or the issue text itself")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("repo_intel").setLevel(logging.INFO)  # our own progress lines (index, embedding)
+    if args.command == "plan":  # check the cheap things (issue, LLM settings) before the slow indexing
+        from repo_intel.issues import read_issue
+        from repo_intel.llm import LLMClient, load_config
+
+        issue = read_issue(args.issue)
+        client = LLMClient(load_config())
     chunks = index_repo(args.path)  # test files skipped, the same chunks the eval scores
 
     if args.command == "chunk":
@@ -27,6 +36,22 @@ def main() -> None:
         embed(chunks)
     elif args.command == "search":
         search(chunks, args.query, args.k)
+    elif args.command == "plan":
+        plan(chunks, issue, client)
+
+
+def plan(chunks, issue, client):
+    from repo_intel.embedder import Embedder
+    from repo_intel.engine import Searcher
+    from repo_intel.plan import format_plan, generate_plan
+
+    print(f"Issue: {issue.splitlines()[0] if issue else '(empty)'}\n")
+    searched, scores = Searcher(Embedder()).search(chunks, issue)  # the same pipeline the eval scores
+    start = time.perf_counter()
+    result = generate_plan(client, issue, searched, scores)
+    print(format_plan(result, chunks))
+    print(f"\n({len(result.context)} snippets from search shown to {client.config.model}, "
+          f"plan in {time.perf_counter() - start:.1f}s)")
 
 
 def print_chunk_stats(chunks):

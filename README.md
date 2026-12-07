@@ -46,4 +46,35 @@ Under construction. Done: AST chunking, cached embeddings, vector search, eval h
 ```bash
 uv sync
 uv run pytest
+cp .env.example .env   # then put your own LLM API key in .env (a free Gemini key works)
 ```
+
+## Usage
+
+```bash
+# Ranked files and functions for a question (no LLM, no key needed)
+uv run repo-intel search path/to/repo "HTTPDigestAuth fails on non-latin credentials"
+
+# A full plan: which files and functions to change, why, and the steps.
+# The issue can be a GitHub issue link, a text file, or the text itself.
+uv run repo-intel plan path/to/repo https://github.com/psf/requests/issues/6102
+```
+
+Example output (a real open issue, on today's `psf/requests`):
+
+```
+## Plan
+
+HTTPDigestAuth fails to handle non-latin string/bytes credentials correctly by encoding them into repr strings or using incorrect encodings.
+
+### Where to change
+
+1. **src/requests/auth.py**
+   - `HTTPDigestAuth.build_digest_header` (lines 157-266)
+   - Why: It computes digest headers using username and password which may be bytes or string and needs proper UTF-8 decoding or handling for non-latin characters.
+
+### Steps
+1. Update `HTTPDigestAuth` and `build_digest_header` in `src/requests/auth.py` to correctly handle `bytes` or `str` username and password inputs using UTF-8 decoding/encoding instead of latin1 or repr string representation.
+```
+
+Checked by hand: right file and function. `build_digest_header` puts `self.username` into f-strings, so a bytes username becomes `b'...'` in the header, the exact bug in the issue.

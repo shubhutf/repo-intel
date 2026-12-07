@@ -141,6 +141,27 @@ def name_matches(llm_name: str, chunk_name: str) -> bool:
     return chunk_name == name or chunk_name.endswith("." + name)
 
 
+def format_plan(plan: Plan, chunks: list[Chunk]) -> str:
+    """The plan as readable text (Markdown), with line numbers looked up in the index."""
+    lines = [f"## Plan\n\n{plan.summary}\n", "### Where to change"]
+    if not plan.files:
+        lines.append("\nThe LLM found no file to change in the code it was shown. Try `repo-intel search`.")
+    for n, planned in enumerate(plan.files, 1):
+        lines.append(f"\n{n}. **{planned.path}**" + ("" if planned.exists else "  (WARNING: no such file)"))
+        for name in planned.functions:
+            found = next((c for c in chunks if c.file_path == planned.path and name_matches(name, c.name)), None)
+            where = f"lines {found.start_line}-{found.end_line}" if found else "WARNING: not found in this file"
+            lines.append(f"   - `{name}` ({where})")
+        if planned.reason:
+            lines.append(f"   - Why: {planned.reason}")
+    if plan.steps:
+        lines.append("\n### Steps")
+        lines += [f"{n}. {step}" for n, step in enumerate(plan.steps, 1)]
+    if plan.hallucinations:
+        lines.append("\n**Check by hand:** the LLM named things that don't exist: " + ", ".join(plan.hallucinations))
+    return "\n".join(lines)
+
+
 def generate_plan(
     client: LLMClient, issue: str, chunks: list[Chunk], scores: np.ndarray, per_file: int = CHUNKS_PER_FILE
 ) -> Plan:

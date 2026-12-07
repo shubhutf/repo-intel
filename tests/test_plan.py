@@ -8,7 +8,7 @@ import pytest
 
 from repo_intel.chunker import Chunk
 from repo_intel.llm import LLMClient, LLMConfig, LLMError
-from repo_intel.plan import build_messages, check_plan, generate_plan, parse_plan, select_context
+from repo_intel.plan import build_messages, check_plan, format_plan, generate_plan, parse_plan, select_context
 
 
 def chunk(path, name, code="pass", kind="function"):
@@ -91,6 +91,24 @@ def test_generate_plan_end_to_end_with_a_fake_llm():
     assert plan.files[0].path == "app/utils.py" and plan.hallucinations == []
     assert plan.context[0].name == "slugify"  # the top file's snippet was shown first
     assert sent[0]["response_format"] == {"type": "json_object"}
+
+
+def test_format_plan_shows_line_numbers_and_warnings():
+    data = {
+        "summary": "None breaks filter",
+        "files": [
+            {"path": "app/query.py", "functions": ["filter", "QuerySet.magic"], "reason": "it reads None"},
+            {"path": "app/nope.py", "functions": [], "reason": ""},
+        ],
+        "steps": ["Skip None in QuerySet.filter"],
+    }
+    text = format_plan(check_plan(data, CHUNKS, context=[]), CHUNKS)
+    assert "1. **app/query.py**" in text
+    assert "`filter` (lines 1-2)" in text
+    assert "`QuerySet.magic` (WARNING: not found in this file)" in text
+    assert "2. **app/nope.py**  (WARNING: no such file)" in text
+    assert "1. Skip None in QuerySet.filter" in text
+    assert "Check by hand" in text
 
 
 def test_generate_plan_asks_again_once_after_broken_json():
