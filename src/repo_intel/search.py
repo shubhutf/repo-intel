@@ -1,4 +1,4 @@
-"""Exact vector search over chunk embeddings, plus ranking at the file level.
+"""Exact vector search over chunk embeddings, ranking at the file level, and rank fusion.
 
 All vectors are unit length (the embedder normalizes them), so cosine similarity is
 just a dot product, and scoring every chunk is one matrix-vector multiplication.
@@ -17,7 +17,7 @@ from repo_intel.chunker import Chunk
 @dataclass
 class ChunkHit:
     chunk: Chunk
-    score: float  # cosine similarity, -1..1 (higher = more similar)
+    score: float  # higher = more relevant (cosine similarity for dense search)
 
 
 @dataclass
@@ -42,15 +42,45 @@ def top_k_indices(scores: np.ndarray, k: int) -> np.ndarray:
 
 def search_chunks(query_vector: np.ndarray, chunks: list[Chunk], vectors: np.ndarray, k: int = 10) -> list[ChunkHit]:
     """The k chunks most similar to the query."""
-    scores = vectors @ query_vector  # one cosine similarity per chunk
-    return [ChunkHit(chunks[i], float(scores[i])) for i in top_k_indices(scores, k)]
+    return rank_chunks(chunks, vectors @ query_vector, k)  # one cosine similarity per chunk
 
 
 def search_files(query_vector: np.ndarray, chunks: list[Chunk], vectors: np.ndarray, k: int = 10) -> list[FileHit]:
     """The k files most relevant to the query. A file scores as high as its best chunk."""
-    scores = vectors @ query_vector
+    return rank_files(chunks, vectors @ query_vector, k)
+
+
+def rank_chunks(chunks: list[Chunk], scores: np.ndarray, k: int) -> list[ChunkHit]:
+    """The k best chunks for any per-chunk scores (dense, BM25 or fused)."""
+    return [ChunkHit(chunks[i], float(scores[i])) for i in top_k_indices(scores, k)]
+
+
+def rank_files(chunks: list[Chunk], scores: np.ndarray, k: int) -> list[FileHit]:
+    """The k best files for any per-chunk scores. A file scores as high as its best chunk."""
     best: dict[str, FileHit] = {}
     for chunk, score in zip(chunks, scores):
         if chunk.file_path not in best or score > best[chunk.file_path].score:
             best[chunk.file_path] = FileHit(chunk.file_path, float(score), chunk)
     return sorted(best.values(), key=lambda hit: hit.score, reverse=True)[:k]
+
+
+def ranks(scores: np.ndarray) -> np.ndarray:
+    """Rank of each item, 1 = highest score. Ties share the best rank: rank = 1 + how many
+    items score strictly higher. (BM25 gives thousands of chunks exactly 0; their order
+    must not depend on luck.)"""
+    ascending_negated = np.sort(-scores)  # -scores sorted ascending = scores sorted descending
+    return np.searchsorted(ascending_negated, -scores, side="left") + 1
+
+
+RRF_K = 60  # from the original Reciprocal Rank Fusion paper (Cormack et al., 2009); not tuned
+
+
+def reciprocal_rank_fusion(*score_lists: np.ndarray, k: int = RRF_K) -> np.ndarray:
+    """Combine several rankings of the same chunks into one: score = sum of 1 / (k + rank).
+
+    Only ranks are used, never raw scores, so it doesn't matter that cosine scores sit
+    in 0.6-0.8 while BM25 scores run 0-40: no rescaling, no weights to tune. A chunk
+    ranked high by either method gets a big boost; being first in one list and 500th in
+    the other still beats being 50th in both.
+    """
+    return sum(1.0 / (k + ranks(scores)) for scores in score_lists)

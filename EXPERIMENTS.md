@@ -2,9 +2,27 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Hybrid search (BM25 + dense, Reciprocal Rank Fusion)
+
+Change: add BM25 keyword search over the same chunks (`src/repo_intel/bm25.py`, written from scratch, standard k1=1.2, b=0.75, not tuned) and fuse it with dense search by Reciprocal Rank Fusion (score = sum of 1/(60 + rank), k=60 from the original paper, not tuned). Tokenizer is code-aware: identifiers are split on `_` and case changes and also kept whole (`FILE_UPLOAD_PERMISSIONS` -> file, upload, permissions, file_upload_permissions). Chunks per instance are now saved once (`eval/snapshot_chunks.py`, 71 MB) so each method runs over all 117 instances in minutes; `run_eval.py --method dense` reproduces the Day 6 baseline exactly (0/117 rank differences). Ties now count against us (`worst_rank`): BM25 gives thousands of chunks a score of exactly 0.
+
+| Method (dev, 117) | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|---|---|---|
+| Dense (baseline) | **55.6%** | 74.4% | 82.9% | 85.5% | **22.2%** | 34.0% | 42.9% | 55.7% |
+| BM25 only | 43.6% | 66.7% | 73.5% | 82.1% | 16.4% | 31.6% | 38.5% | 46.9% |
+| **Hybrid (RRF)** | 53.8% | **79.5%** | **84.6%** | **88.9%** | 20.2% | **42.0%** | **48.7%** | **58.4%** |
+
+Decision: **hybrid becomes the default.** It wins every k >= 3 at both levels (file R@3 +5.1, R@10 +3.4; function R@3 +8.0, R@5 +5.8) and loses a little at R@1 (file -1.8 = 2 instances, function -2.0). With 117 instances one instance is 0.85 points, so the R@1 drop is within noise, the R@3 gain (6 instances) is not. BM25 alone is worse than dense everywhere: it only helps as a second opinion.
+
+Per instance (file rank, dense -> hybrid): 28 better, 23 worse, 66 the same. Rescued into the top 10: pylint-6506 (18 -> 3), pytest-7168 (12 -> 4), sympy-11870 (12 -> 5), django-12453 (11 -> 2), django-13265 (17 -> 6), django-15738 (14 -> 8). Lost from the top 10: matplotlib-25079 (1 -> 12), sympy-21612 (8 -> 15).
+
+Findings:
+- **BM25 did not rescue `django-10914`** (dense 53, BM25 37, hybrid 33), although the issue names `FILE_UPLOAD_PERMISSIONS`. The gold file's module chunk is 1,261 words against an average of 70; BM25's length normalization (b) discounts an 18x-average chunk to almost nothing. Giant chunks hurt both methods: splitting them into windows (Day 9) is the fix to measure.
+- **matplotlib got worse** (file R@1 58% -> 17%). Its issues include reproduction code (`plt.figure()`, `ax.plot(...)`), and BM25 matches the repo's `examples/` and `tutorials/` scripts, which share those words but are never the fix. Example/tutorial/doc files fill 91 of 1,170 top-10 slots with BM25 vs 51 with dense. Candidate next experiment on dev: don't index `examples/`, `tutorials/`, `doc(s)/` (decided after seeing dev results: that's what the dev split is for, and the rule must be fixed before the test split is touched).
+
 ## 2026-12-07: Baseline (dense search) on the dev split: THE number to beat
 
-Setup: `bge-small-en-v1.5` (512 tokens), one chunk per function/method/class skeleton/module, text = path + name + code. Each repo checked out at the instance's `base_commit`; query = `problem_statement` only. Test files not indexed (rule `is_test_file`: under `tests/` or `testing/`, `test_*.py`, `*_test.py`, `conftest.py`, `tests.py`; SWE-bench gold patches never contain test files, 0/117 here). File score = best chunk score. Per-instance results: `eval/results/baseline_dev.jsonl`.
+Setup: `bge-small-en-v1.5` (512 tokens), one chunk per function/method/class skeleton/module, text = path + name + code. Each repo checked out at the instance's `base_commit`; query = `problem_statement` only. Test files not indexed (rule `is_test_file`: under `tests/` or `testing/`, `test_*.py`, `*_test.py`, `conftest.py`, `tests.py`; SWE-bench gold patches never contain test files, 0/117 here). File score = best chunk score. Per-instance results: `eval/results/dense_dev.jsonl` (first produced by `run_baseline.py`, since replaced by `run_eval.py --method dense`, which reproduces it exactly).
 
 | Level | n | R@1 | R@3 | R@5 | R@10 |
 |---|---|---|---|---|---|

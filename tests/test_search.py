@@ -1,7 +1,7 @@
 import numpy as np
 
 from repo_intel.chunker import Chunk
-from repo_intel.search import search_chunks, search_files, top_k_indices
+from repo_intel.search import ranks, reciprocal_rank_fusion, search_chunks, search_files, top_k_indices
 
 
 def unit(*values):
@@ -63,3 +63,16 @@ def test_search_files_lists_each_file_once():
     hits = search_files(unit(1, 0, 0), CHUNKS, VECTORS, k=10)
     paths = [h.file_path for h in hits]
     assert len(paths) == len(set(paths)) == 3
+
+
+def test_ranks_ties_share_the_best_rank():
+    assert ranks(np.array([0.5, 0.0, 0.9, 0.0])).tolist() == [2, 3, 1, 3]
+
+
+def test_rrf_rewards_being_high_in_either_list():
+    dense = np.array([0.9, 0.8, 0.1])  # ranks 1, 2, 3
+    bm25 = np.array([0.0, 5.0, 9.0])  # ranks 3, 2, 1
+    fused = reciprocal_rank_fusion(dense, bm25, k=60)
+    # chunk 1 is 2nd in both lists; chunks 0 and 2 are 1st in one and 3rd in the other
+    assert fused[0] == fused[2] == 1 / 61 + 1 / 63
+    assert fused[1] == 2 / 62
