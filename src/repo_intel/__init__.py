@@ -3,7 +3,7 @@ import logging
 import time
 from collections import Counter
 
-from repo_intel.chunker import chunk_repo
+from repo_intel.engine import index_repo
 
 
 def main() -> None:
@@ -18,7 +18,7 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
-    chunks = chunk_repo(args.path)
+    chunks = index_repo(args.path)  # test files skipped, the same chunks the eval scores
 
     if args.command == "chunk":
         print_chunk_stats(chunks)
@@ -55,22 +55,26 @@ def embed(chunks):
 
 def search(chunks, query, k):
     from repo_intel.embedder import Embedder
-    from repo_intel.search import search_chunks, search_files
+    from repo_intel.engine import Searcher
+    from repo_intel.search import rank_chunks, rank_files
 
-    embedder = Embedder()
-    vectors = embedder.embed_chunks(chunks)  # cached after the first run
-    query_vector = embedder.embed_query(query)
+    searcher = Searcher(Embedder())  # the production pipeline: hybrid, BM25 windows, examples skipped
+    # Embed (cached after the first run) and load the model before the timer, so we time only the search.
+    searcher.embedder.embed_chunks(chunks)
+    searcher.embedder.model
 
     start = time.perf_counter()
-    file_hits = search_files(query_vector, chunks, vectors, k)
-    chunk_hits = search_chunks(query_vector, chunks, vectors, k)
+    searched, scores = searcher.search(chunks, query)
+    file_hits = rank_files(searched, scores, k)
+    chunk_hits = rank_chunks(searched, scores, k)
     search_ms = 1000 * (time.perf_counter() - start)
 
-    print(f"Top {k} files ({len(chunks)} chunks searched in {search_ms:.1f} ms):")
+    # Scores are fused rank scores (Reciprocal Rank Fusion), only meaningful for ordering.
+    print(f"Top {k} files ({len(searched)} chunks searched in {search_ms:.0f} ms):")
     for rank, hit in enumerate(file_hits, 1):
-        print(f"  {rank:>2}. {hit.score:.3f}  {hit.file_path}  (best: {hit.best_chunk.name})")
+        print(f"  {rank:>2}. {hit.score:.4f}  {hit.file_path}  (best: {hit.best_chunk.name})")
 
     print(f"\nTop {k} chunks:")
     for rank, hit in enumerate(chunk_hits, 1):
         c = hit.chunk
-        print(f"  {rank:>2}. {hit.score:.3f}  {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
+        print(f"  {rank:>2}. {hit.score:.4f}  {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")

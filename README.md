@@ -22,13 +22,14 @@ Dev split, 117 issues (each later change, e.g. reranking or the agent, is measur
 | Method | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
 |---|---|---|---|---|---|---|---|---|
 | Dense only (baseline, `bge-small-en-v1.5`) | 55.6% | 74.4% | 82.9% | 85.5% | 22.2% | 34.0% | 42.9% | 55.7% |
-| Hybrid: dense + BM25, rank fusion (current) | 53.8% | 79.5% | 84.6% | 88.9% | 20.2% | 42.0% | 48.7% | 58.4% |
+| Hybrid: dense + BM25, rank fusion | 53.8% | 79.5% | 84.6% | 88.9% | 20.2% | 42.0% | 48.7% | 58.4% |
+| **+ BM25 reads long chunks in windows, example scripts skipped (current)** | **59.0%** | **82.1%** | **85.5%** | **89.7%** | **23.4%** | **42.9%** | **50.3%** | **62.6%** |
 
-Details in `EXPERIMENTS.md`.
+The current row is measured through the same code the `repo-intel search` command runs (`src/repo_intel/engine.py`). Details in `EXPERIMENTS.md`.
 
 ## Status
 
-Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`). Next: splitting giant chunks, incremental re-indexing.
+Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval; cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`). Next: incremental re-indexing, then plan generation.
 
 ## Setup
 

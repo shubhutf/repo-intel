@@ -21,7 +21,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from fetch_repos import SPLIT_FILE, checkout, repo_dir
-from repo_intel.chunker import Chunk, chunk_repo, is_test_file
+from repo_intel.chunker import Chunk
+from repo_intel.engine import index_repo
 from repo_intel.evaluation import load_swebench
 
 SNAPSHOT_DIR = Path("data/cache/snapshots")
@@ -59,9 +60,7 @@ def main():
         for n, instance in enumerate(sorted(instances, key=lambda i: i.instance_id), 1):
             checkout(repo_dir(repo), instance.base_commit)
             indices = []
-            for chunk in chunk_repo(repo_dir(repo)):
-                if is_test_file(chunk.file_path):
-                    continue
+            for chunk in index_repo(repo_dir(repo)):  # the same chunks the CLI searches
                 identity = (chunk.file_path, chunk.name, chunk.kind, chunk.start_line, chunk.end_line, chunk.code)
                 if identity not in index_of:
                     index_of[identity] = len(store)

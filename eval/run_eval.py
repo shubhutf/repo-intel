@@ -10,6 +10,11 @@ Methods:
   hybrid  both, combined with Reciprocal Rank Fusion
   rerank  hybrid, then a cross-encoder (--reranker) re-sorts hybrid's top 100 chunks
 
+Every method runs through repo_intel.engine.Searcher, the same code as `repo-intel search`.
+By default that includes BM25 windows and skipping example scripts; --no-bm25-windows and
+--keep-examples switch them off (result files are named after what is on, e.g.
+hybrid+bm25win+noex_dev.jsonl is the production pipeline).
+
 Reads the chunks saved by snapshot_chunks.py (no checkouts) and the chunk vectors in
 the embedding cache, so a full run takes minutes. The query is the issue text only.
 Results: one JSON line per instance in eval/results/<method>_<split>.jsonl; a stopped
@@ -26,12 +31,10 @@ from pathlib import Path
 import numpy as np
 
 from fetch_repos import SPLIT_FILE
-from repo_intel.bm25 import BM25, tokenize
-from repo_intel.chunker import is_example_file, named_in, split_into_windows
-from repo_intel.embedder import Embedder, chunk_text
+from repo_intel.embedder import Embedder
+from repo_intel.engine import Searcher
 from repo_intel.evaluation import gold_chunks, load_swebench
 from repo_intel.rerank import Reranker, rerank
-from repo_intel.search import reciprocal_rank_fusion
 from snapshot_chunks import load_snapshot
 
 KS = (1, 3, 5, 10)
@@ -91,8 +94,8 @@ def score_instance(instance, chunks, scores: np.ndarray) -> dict:
     }
 
 
-def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None = None, bm25_windows: bool = False,
-             skip_examples: bool = False):
+def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None = None, bm25_windows: bool = True,
+             skip_examples: bool = True):
     done = set()
     if results_file.exists():
         done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
@@ -100,40 +103,21 @@ def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None 
 
     for repo, instances in groups:
         snapshot = load_snapshot(repo)
-        # chunk id -> one word list per BM25 document (the chunk itself, or each of its windows).
-        # Versions share chunks, so each chunk is tokenized once.
-        tokens: dict[int, list[list[str]]] = {}
+        # The same search the CLI runs (rerank = hybrid, then re-sorted). One Searcher per repo:
+        # versions share chunks, so its token cache lets each chunk be tokenized once.
+        searcher = Searcher(embedder, "hybrid" if method == "rerank" else method, bm25_windows, skip_examples)
         for n, instance in enumerate(sorted(instances, key=lambda i: i.instance_id), 1):
             if instance.instance_id in done:
                 continue
             t = time.perf_counter()
             chunks = snapshot[instance.instance_id]
-            if skip_examples:  # example/tutorial/doc scripts are decoys, unless the issue names the file
-                chunks = [c for c in chunks
-                          if not is_example_file(c.file_path) or named_in(instance.problem_statement, c.file_path)]
-
             if embedder is not None:
                 missing = len(chunks) - embedder.count_cached(chunks)
                 if missing:
                     print(f"    note: {missing} chunks not in the embedding cache, embedding them now", flush=True)
-                dense = embedder.embed_chunks(chunks) @ embedder.embed_query(instance.problem_statement)
-            if method in ("bm25", "hybrid", "rerank"):
-                for chunk in chunks:
-                    if id(chunk) not in tokens:
-                        pieces = split_into_windows(chunk) if bm25_windows else [chunk]
-                        tokens[id(chunk)] = [tokenize(chunk_text(piece)) for piece in pieces]
-                documents, owner = [], []  # owner[i] = which chunk BM25 document i came from
-                for i, chunk in enumerate(chunks):
-                    documents.extend(tokens[id(chunk)])
-                    owner.extend([i] * len(tokens[id(chunk)]))
-                document_scores = BM25(documents).scores(tokenize(instance.problem_statement))
-                bm25 = np.full(len(chunks), -np.inf)
-                np.maximum.at(bm25, np.array(owner), document_scores)  # a chunk scores as its best window
-
-            scores = {"dense": lambda: dense, "bm25": lambda: bm25,
-                      "hybrid": lambda: reciprocal_rank_fusion(dense, bm25),
-                      "rerank": lambda: rerank(reciprocal_rank_fusion(dense, bm25), chunks,
-                                               instance.problem_statement, reranker)}[method]()
+            chunks, scores = searcher.search(chunks, instance.problem_statement)
+            if method == "rerank":
+                scores = rerank(scores, chunks, instance.problem_statement, reranker)
             record = score_instance(instance, chunks, scores)
             with results_file.open("a") as out:
                 out.write(json.dumps(record) + "\n")
@@ -166,8 +150,11 @@ def main():
     parser.add_argument("split", choices=["dev", "test"])
     parser.add_argument("--method", choices=METHODS, required=True)
     parser.add_argument("--reranker", choices=RERANKERS, help="which cross-encoder, for --method rerank")
-    parser.add_argument("--bm25-windows", action="store_true", help="BM25 scores long chunks by their best window")
-    parser.add_argument("--skip-examples", action="store_true", help="drop examples/tutorials/docs unless the issue names them")
+    # The production pipeline has both of these on; switch one off to measure what it is worth.
+    parser.add_argument("--no-bm25-windows", dest="bm25_windows", action="store_false",
+                        help="BM25 reads each chunk whole instead of by its best window")
+    parser.add_argument("--keep-examples", dest="skip_examples", action="store_false",
+                        help="search examples/tutorials/docs too, even when the issue doesn't name them")
     parser.add_argument("--summary-only", action="store_true", help="just print the tables from saved results")
     parser.add_argument("--repos", nargs="*", help="only these repos, e.g. psf/requests")
     args = parser.parse_args()
@@ -177,7 +164,9 @@ def main():
     RESULTS_DIR.mkdir(exist_ok=True)
     if (args.method == "rerank") != (args.reranker is not None):
         parser.error("--reranker goes with --method rerank, and only with it")
-    name = (f"rerank-{args.reranker}" if args.reranker else args.method) + ("+bm25win" if args.bm25_windows else "") + ("+noex" if args.skip_examples else "")
+    uses_bm25 = args.method != "dense"
+    name = ((f"rerank-{args.reranker}" if args.reranker else args.method)
+            + ("+bm25win" if args.bm25_windows and uses_bm25 else "") + ("+noex" if args.skip_examples else ""))
     results_file = RESULTS_DIR / f"{name}_{args.split}.jsonl"
     reranker = Reranker(RERANKERS[args.reranker]) if args.reranker else None
     if not args.summary_only:

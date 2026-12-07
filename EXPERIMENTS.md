@@ -2,7 +2,7 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
-## 2026-12-07: Index fixes (Day 9, in progress): BM25 windows + skip example scripts
+## 2026-12-07: Index fixes (Day 9): BM25 windows + skip example scripts + one shared pipeline
 
 Measured first: 41,530 of 370k distinct chunks (11.2%) are over 512 tokens, across every kind; the longest are generated sympy `rubi` rule functions (up to 624k tokens). Windows for *dense* search would need ~55k full-length windows (~2-3 h of embedding), so the free option went first: **windows for BM25 only** (`split_into_windows`: whole lines, <= 1,600 chars ~ 400 tokens, 5 lines of overlap; a chunk scores as its best window, so the function-level metric is unchanged). Then **skip `examples/`, `tutorials/`, `galleries/`, `doc(s)/` files unless the issue names the file** (`is_example_file`, `named_in`).
 
@@ -14,7 +14,8 @@ Measured first: 41,530 of 370k distinct chunks (11.2%) are over 512 tokens, acro
 
 - BM25 windows: the target case is fixed (`django-10914`: BM25 rank 37 -> 4, hybrid 33 -> 10). Net gain is small and mixed per instance (14 better, 13 worse, mostly by a few ranks). Kept: free, mechanism confirmed.
 - Skip examples: 10 better, 0 worse; matplotlib file R@1 16.7% -> 58.3%. Kept for now; the "named in the issue" escape never triggers on dev (unit-tested instead). Final keep/drop after checking real GSoC PRs (see CLAUDE.md known issues).
-- Still to do: move the pipeline into one shared module used by both the CLI and the eval (the CLI is still dense-only, with test files), re-run the eval through it, then decide on dense windows (2-3 h).
+- **One shared pipeline** (`src/repo_intel/engine.py`): `index_repo` (chunks minus test files) and `Searcher` (skip examples -> dense + BM25 windows -> RRF). The CLI `search` command, `snapshot_chunks.py` and `run_eval.py` all call it; before this the CLI was dense-only and indexed test files, so the measured number described a tool nobody ran. Re-running the eval through `Searcher` reproduces the row above exactly (0/117 rank differences, file and function). **This is the official number.**
+- **Dense windows: deferred, ceiling measured first.** 44 of 149 gold chunks are over ~512 tokens (truncated by the embedder), but 30 of those are already in the function top 10 (13 at rank 1). Only 4 of 117 instances have a truncated gold chunk with the file outside the top 10, so the most dense windows could add is ~+3.4 points of file R@10, against ~2-3 h of embedding and ~55k extra windows that can also outrank the gold. Not worth it now; revisit with a longer-context embedding model or the agent.
 
 ## 2026-12-07: Cross-encoder reranking (negative result: rejected)
 
