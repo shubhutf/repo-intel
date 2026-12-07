@@ -1,0 +1,86 @@
+"""Plan generation tests: prompt building, JSON parsing and the hallucination check. No real LLM."""
+
+import json
+
+import httpx
+import numpy as np
+import pytest
+
+from repo_intel.chunker import Chunk
+from repo_intel.llm import LLMClient, LLMConfig, LLMError
+from repo_intel.plan import build_messages, check_plan, generate_plan, parse_plan, select_context
+
+
+def chunk(path, name, code="pass", kind="function"):
+    return Chunk(path, name, kind, 1, 2, code)
+
+
+CHUNKS = [
+    chunk("app/query.py", "QuerySet.filter", kind="method"),
+    chunk("app/query.py", "QuerySet.exclude", kind="method"),
+    chunk("app/utils.py", "slugify"),
+    chunk("app/views.py", "index"),
+]
+
+
+def test_context_is_the_best_chunk_of_each_top_file():
+    scores = np.array([0.9, 0.95, 0.1, 0.5])
+    context = select_context(CHUNKS, scores, n_files=2)
+    assert [c.name for c in context] == ["QuerySet.exclude", "index"]
+
+
+def test_messages_hold_rules_issue_and_numbered_snippets():
+    long_chunk = chunk("app/big.py", "huge", code="x = 1\n" * 2000)
+    system, user = build_messages("Filtering crashes on None", [CHUNKS[0], long_chunk])
+    assert system["role"] == "system" and "Never invent names" in system["content"]
+    assert "Filtering crashes on None" in user["content"]
+    assert "[1] app/query.py :: QuerySet.filter (method, lines 1-2)" in user["content"]
+    assert "[2] app/big.py :: huge" in user["content"]
+    assert "(truncated)" in user["content"]  # long chunks are cut so the prompt stays small
+
+
+def test_parse_plan_accepts_plain_and_fenced_json():
+    data = {"summary": "s", "files": [], "steps": []}
+    assert parse_plan(json.dumps(data)) == data
+    assert parse_plan("```json\n" + json.dumps(data) + "\n```") == data
+
+
+@pytest.mark.parametrize("reply", ["not json at all", '{"summary": "no files key"}', "[1, 2]"])
+def test_parse_plan_rejects_bad_replies(reply):
+    with pytest.raises(LLMError):
+        parse_plan(reply)
+
+
+def test_check_plan_flags_made_up_files_and_functions():
+    data = {
+        "summary": "None breaks filter",
+        "files": [
+            {"path": "./app/query.py", "functions": ["QuerySet.filter", "exclude()", "QuerySet.magic"], "reason": "r"},
+            {"path": "app/does_not_exist.py", "functions": ["helper"], "reason": "r"},
+        ],
+        "steps": ["Change QuerySet.filter to skip None"],
+    }
+    plan = check_plan(data, CHUNKS, context=[])
+
+    real, fake = plan.files
+    assert (real.path, real.exists) == ("app/query.py", True)  # "./" prefix removed
+    assert real.unknown_functions == ["QuerySet.magic"]  # "exclude()" matches QuerySet.exclude
+    assert (fake.exists, fake.unknown_functions) == (False, ["helper"])
+    assert plan.hallucinations == ["app/does_not_exist.py", "app/query.py::QuerySet.magic", "app/does_not_exist.py::helper"]
+    assert plan.steps == ["Change QuerySet.filter to skip None"]
+
+
+def test_generate_plan_end_to_end_with_a_fake_llm():
+    answer = {"summary": "s", "files": [{"path": "app/utils.py", "functions": ["slugify"], "reason": "r"}], "steps": ["x"]}
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    client = LLMClient(LLMConfig("https://llm.example/", "m", "k"), transport=httpx.MockTransport(handler))
+    plan = generate_plan(client, "slugify is broken", CHUNKS, np.array([0.1, 0.2, 0.9, 0.3]))
+
+    assert plan.files[0].path == "app/utils.py" and plan.hallucinations == []
+    assert plan.context[0].name == "slugify"  # the top file's snippet was shown first
+    assert sent[0]["response_format"] == {"type": "json_object"}

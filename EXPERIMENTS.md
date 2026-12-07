@@ -20,6 +20,16 @@ Options considered: Gemini Flash Lite (chosen: 500/day fits the whole 117-issue 
 
 Client (`llm.py`): plain HTTP to the OpenAI-compatible endpoint, so the provider is three `.env` settings. Retries 429/5xx/network errors with the server's Retry-After or 1, 2, 4, 8 s backoff; fails at once on other errors. First real call: valid JSON back in 1.5 s.
 
+First plans (`plan.py`, `eval/run_plan_eval.py`), 5 dev issues spread over the split, Gemini 3.5 Flash Lite. The LLM sees the best chunk of each of search's top 10 files. Too few to be a result, only a smoke test:
+
+| | Right |
+|---|---|
+| Search's #1 file | 4/5 |
+| LLM's #1 file | 5/5 (it fixed search's miss on `pytest-5495`: search ranked `rewrite.py` first, the LLM picked `util.py`) |
+| Plans naming a file or function that doesn't exist | 0/5 |
+
+2-8 s per plan; one 503 was retried and succeeded. Weakness seen on `pytest-5495`: right file, wrong function (`_diff_text` instead of `_compare_eq_sequence`) and vague steps. The real function wasn't in the context at all (only one chunk per file is shown), so the LLM could not have named it. Next: run the whole dev split, then try showing more than one chunk per file and score function picks too.
+
 ## 2026-12-07: Incremental re-indexing (Day 10)
 
 Measured first: every `repo-intel search` re-parsed the whole repo (django: 22-48 s depending on disk cache) before a ~1 s search. Change: `update_index` in `engine.py` saves, per file, a fingerprint of its bytes (sha256) and its chunks (`data/cache/index/`). Next run: same fingerprint -> reuse; new or edited -> parse again; gone -> dropped. Test files are now skipped before parsing instead of after. `INDEX_VERSION` makes indexes saved by older chunking code be ignored.
