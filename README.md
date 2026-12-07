@@ -29,7 +29,7 @@ The current row is measured through the same code the `repo-intel search` comman
 
 ## Status
 
-Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval; cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`). Next: incremental re-indexing, then plan generation.
+Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval, incremental re-indexing (only changed files are parsed again: django re-index 22 s -> 0.4 s when nothing changed); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`). Next: plan generation.
 
 ## Setup
 

@@ -1,7 +1,8 @@
 """The one search pipeline. The CLI, the MCP server (later) and the eval all call this,
 so the number we measure is the number users get.
 
-  index_repo(root)                -> every source chunk of a repo (test files skipped)
+  index_repo(root)                -> every source chunk of a repo (test files skipped; only
+                                     files changed since the last run are parsed again)
   Searcher(embedder).search(...)  -> the chunks that were searched + one score per chunk
 
 What happens for one query (each step was measured on the dev split, see EXPERIMENTS.md):
@@ -13,21 +14,102 @@ The flags exist only so the eval can switch a step off and measure what it was w
 the defaults are the production pipeline.
 """
 
+import gzip
+import hashlib
+import logging
+import pickle
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from repo_intel.bm25 import BM25, tokenize
-from repo_intel.chunker import Chunk, chunk_repo, is_example_file, is_test_file, named_in, split_into_windows
+from repo_intel.chunker import (Chunk, chunk_file, is_example_file, is_test_file, named_in, python_files,
+                                split_into_windows)
 from repo_intel.embedder import Embedder, chunk_text
 from repo_intel.search import reciprocal_rank_fusion
+
+logger = logging.getLogger(__name__)
 
 METHODS = ("dense", "bm25", "hybrid")
 
 
-def index_repo(root: str | Path) -> list[Chunk]:
-    """Every source chunk under `root`, without test files (they are decoys for "where is the fix")."""
-    return [chunk for chunk in chunk_repo(root) if not is_test_file(chunk.file_path)]
+INDEX_DIR = Path("data/cache/index")
+# Bump whenever chunking or the test-file rule changes: indexes saved by older code are then ignored.
+INDEX_VERSION = 1
+
+
+@dataclass
+class IndexStats:
+    files: int = 0  # source files in the repo now
+    reused: int = 0  # unchanged since the last run: chunks loaded from the saved index
+    chunked: int = 0  # new or edited: parsed again
+    removed: int = 0  # in the saved index but gone from the repo
+
+
+def index_repo(root: str | Path, index_dir: Path = INDEX_DIR) -> list[Chunk]:
+    """Every source chunk under `root`, without test files (they are decoys for "where is the fix").
+    Only files that changed since the last run are parsed again (see update_index)."""
+    chunks, stats = update_index(root, index_dir)
+    logger.info("indexed %d files: %d unchanged, %d (re)chunked, %d removed",
+                stats.files, stats.reused, stats.chunked, stats.removed)
+    return chunks
+
+
+def update_index(root: str | Path, index_dir: Path = INDEX_DIR) -> tuple[list[Chunk], IndexStats]:
+    """Incremental indexing. The saved index maps each file to (fingerprint of its bytes, its chunks).
+    A file whose fingerprint matches is reused as is; new or edited files are parsed again; files
+    no longer in the repo simply aren't carried over. Reading and hashing every file is fast
+    (~1 s for django); parsing is the slow part, and only changed files pay for it.
+
+    Content fingerprints, not git or timestamps: they also see uncommitted edits (you search while
+    you code), and switching branches back and forth reuses everything that ends up identical."""
+    root = Path(root)
+    index_file = Path(index_dir) / _index_name(root)
+    saved = _load_index(index_file)
+
+    files: dict[str, tuple[str, list[Chunk]]] = {}
+    stats = IndexStats()
+    for path in python_files(root):
+        rel_path = path.relative_to(root).as_posix()
+        if is_test_file(rel_path):  # skip before parsing: django has ~2,000 test files
+            continue
+        data = path.read_bytes()
+        fingerprint = hashlib.sha256(data).hexdigest()
+        if rel_path in saved and saved[rel_path][0] == fingerprint:
+            files[rel_path] = saved[rel_path]
+            stats.reused += 1
+        else:
+            files[rel_path] = (fingerprint, chunk_file(data, rel_path))
+            stats.chunked += 1
+    stats.files = len(files)
+    stats.removed = len(saved.keys() - files.keys())
+
+    if stats.chunked or stats.removed or not index_file.exists():
+        _save_index(index_file, files)
+    return [chunk for _, file_chunks in files.values() for chunk in file_chunks], stats
+
+
+def _index_name(root: Path) -> str:
+    """One index per repo folder: its name plus a short hash of its full path (two clones can share a name)."""
+    full_path = str(root.resolve())
+    return f"{root.resolve().name}__{hashlib.sha256(full_path.encode()).hexdigest()[:10]}.pkl.gz"
+
+
+def _load_index(index_file: Path) -> dict[str, tuple[str, list[Chunk]]]:
+    if not index_file.exists():
+        return {}
+    with gzip.open(index_file, "rb") as f:
+        data = pickle.load(f)  # our own cache file, written by _save_index
+    return data["files"] if data.get("version") == INDEX_VERSION else {}
+
+
+def _save_index(index_file: Path, files: dict[str, tuple[str, list[Chunk]]]):
+    index_file.parent.mkdir(parents=True, exist_ok=True)
+    temp = index_file.with_suffix(".tmp")
+    with gzip.open(temp, "wb", compresslevel=1) as f:  # level 1: 6x faster save than the default 9 for a 20% bigger file
+        pickle.dump({"version": INDEX_VERSION, "files": files}, f)
+    temp.replace(index_file)  # write then rename: a crash mid-save never leaves a half-written index
 
 
 class Searcher:

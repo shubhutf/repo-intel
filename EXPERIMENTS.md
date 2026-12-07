@@ -2,6 +2,26 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: Incremental re-indexing (Day 10)
+
+Measured first: every `repo-intel search` re-parsed the whole repo (django: 22-48 s depending on disk cache) before a ~1 s search. Change: `update_index` in `engine.py` saves, per file, a fingerprint of its bytes (sha256) and its chunks (`data/cache/index/`). Next run: same fingerprint -> reuse; new or edited -> parse again; gone -> dropped. Test files are now skipped before parsing instead of after. `INDEX_VERSION` makes indexes saved by older chunking code be ignored.
+
+Options considered for "what changed": content fingerprints (chosen: always correct, sees uncommitted edits, no git needed, same idea as the embedding cache); `git diff` between commits (rejected: misses uncommitted edits, which is exactly when a contributor searches); file modification times (rejected: branch switches rewrite timestamps, and two edits in the same second can be missed).
+
+Django (869 source files, 11,039 chunks), checked against indexing from scratch each time:
+
+| Run | Time | Parsed | Reused | Same as from scratch |
+|---|---|---|---|---|
+| Old `index_repo` (parse all incl. tests, then filter) | 22.3 s | all | - | - |
+| 1. First run (nothing saved) | 6.0 s | 869 | 0 | yes (identical to the old way) |
+| 2. No changes | **0.4 s** | 0 | 869 | yes |
+| 3. Switched to another dev commit (`django-16873`) | 3.7 s | 59 | 813 | yes |
+| 4. Switched back | 3.9 s | 56 | 813 | yes |
+
+Index file: 1.8 MB (gzip level 1: save 0.12 s vs 0.71 s at the default level 9, for a 20% bigger file). Retrieval quality is unchanged by construction (same chunks).
+
+Finding: a full CLI search on django still takes ~27 s, but ~20 s of that is importing PyTorch/sentence-transformers and ~3 s loading the model (index 0.4-0.6 s, embedding cache 0.4 s, search ~2 s). That cost is per process start, so the fix is a long-running process: the MCP server (Days 14-15) loads once and then answers each search in ~2 s.
+
 ## 2026-12-07: Index fixes (Day 9): BM25 windows + skip example scripts + one shared pipeline
 
 Measured first: 41,530 of 370k distinct chunks (11.2%) are over 512 tokens, across every kind; the longest are generated sympy `rubi` rule functions (up to 624k tokens). Windows for *dense* search would need ~55k full-length windows (~2-3 h of embedding), so the free option went first: **windows for BM25 only** (`split_into_windows`: whole lines, <= 1,600 chars ~ 400 tokens, 5 lines of overlap; a chunk scores as its best window, so the function-level metric is unchanged). Then **skip `examples/`, `tutorials/`, `galleries/`, `doc(s)/` files unless the issue names the file** (`is_example_file`, `named_in`).

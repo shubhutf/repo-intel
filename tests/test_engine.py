@@ -1,9 +1,10 @@
 import numpy as np
 import pytest
 
-from repo_intel.chunker import Chunk
+from repo_intel import engine
+from repo_intel.chunker import Chunk, chunk_repo
 from repo_intel.embedder import Embedder
-from repo_intel.engine import Searcher, index_repo
+from repo_intel.engine import Searcher, index_repo, update_index
 from repo_intel.search import reciprocal_rank_fusion
 
 
@@ -32,7 +33,50 @@ def test_index_repo_skips_test_files(tmp_path):
     (tmp_path / "pkg" / "core.py").write_text("def run():\n    pass\n")
     (tmp_path / "pkg" / "test_core.py").write_text("def test_run():\n    pass\n")
     (tmp_path / "tests" / "helpers.py").write_text("def helper():\n    pass\n")
-    assert {c.file_path for c in index_repo(tmp_path)} == {"pkg/core.py"}
+    assert {c.file_path for c in index_repo(tmp_path, index_dir=tmp_path / "index")} == {"pkg/core.py"}
+
+
+def make_repo(root, files):
+    for rel_path, code in files.items():
+        (root / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel_path).write_text(code)
+
+
+def names(chunks):
+    return sorted(f"{c.file_path}::{c.name}" for c in chunks)
+
+
+def test_second_run_reuses_everything_and_gives_the_same_chunks(tmp_path):
+    repo, index = tmp_path / "repo", tmp_path / "index"
+    make_repo(repo, {"a.py": "def f():\n    pass\n", "pkg/b.py": "def g():\n    pass\n"})
+    first, stats1 = update_index(repo, index)
+    second, stats2 = update_index(repo, index)
+    assert (stats1.chunked, stats1.reused) == (2, 0)
+    assert (stats2.chunked, stats2.reused) == (0, 2)
+    assert second == first == chunk_repo(repo)  # identical to chunking from scratch
+
+
+def test_edited_new_and_deleted_files(tmp_path):
+    repo, index = tmp_path / "repo", tmp_path / "index"
+    make_repo(repo, {"a.py": "def old():\n    pass\n", "b.py": "def keep():\n    pass\n", "c.py": "def gone():\n    pass\n"})
+    update_index(repo, index)
+
+    make_repo(repo, {"a.py": "def new():\n    pass\n", "d.py": "def added():\n    pass\n"})  # edit a, add d
+    (repo / "c.py").unlink()  # delete c
+    chunks, stats = update_index(repo, index)
+
+    assert names(chunks) == ["a.py::new", "b.py::keep", "d.py::added"]
+    assert (stats.files, stats.reused, stats.chunked, stats.removed) == (3, 1, 2, 1)
+    assert sorted(chunks, key=lambda c: c.file_path) == sorted(chunk_repo(repo), key=lambda c: c.file_path)
+
+
+def test_index_from_older_code_is_ignored(tmp_path, monkeypatch):
+    repo, index = tmp_path / "repo", tmp_path / "index"
+    make_repo(repo, {"a.py": "def f():\n    pass\n"})
+    update_index(repo, index)
+    monkeypatch.setattr(engine, "INDEX_VERSION", engine.INDEX_VERSION + 1)  # e.g. the chunker changed
+    _, stats = update_index(repo, index)
+    assert (stats.chunked, stats.reused) == (1, 0)
 
 
 def test_examples_are_skipped_unless_the_query_names_them(tmp_path):

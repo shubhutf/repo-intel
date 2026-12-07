@@ -58,15 +58,21 @@ def chunk_repo(root: str | Path) -> list[Chunk]:
     """Chunk every .py file under `root`. Files that fail to parse are skipped with a warning."""
     root = Path(root)
     chunks = []
-    for path in _python_files(root):
-        rel_path = path.relative_to(root).as_posix()
-        try:
-            source = path.read_text(encoding="utf-8-sig")  # "-sig" strips a BOM if present
-            chunks.extend(chunk_source(source, rel_path))
-        except (SyntaxError, UnicodeDecodeError, ValueError) as error:
-            # ValueError: ast.parse rejects source containing null bytes.
-            logger.warning("Skipping %s: %s", rel_path, error)
+    for path in python_files(root):
+        chunks.extend(chunk_file(path.read_bytes(), path.relative_to(root).as_posix()))
     return chunks
+
+
+def chunk_file(data: bytes, file_path: str) -> list[Chunk]:
+    """Chunk one file from its raw bytes. A file that isn't valid Python gives no chunks (and a warning)."""
+    try:
+        # "-sig" strips a BOM if present; newlines normalized like Path.read_text does.
+        source = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        return chunk_source(source, file_path)
+    except (SyntaxError, UnicodeDecodeError, ValueError) as error:
+        # ValueError: ast.parse rejects source containing null bytes.
+        logger.warning("Skipping %s: %s", file_path, error)
+        return []
 
 
 WINDOW_CHARS = 1600  # ~400 tokens: fits the embedding model's 512-token limit with room for path + name
@@ -132,7 +138,7 @@ def named_in(text: str, file_path: str) -> bool:
     return file_path in text or (len(parts) >= 2 and "/".join(parts[-2:]) in text)
 
 
-def _python_files(root: Path):
+def python_files(root: Path):
     """Yield .py files under root in a stable order, without entering skipped folders."""
     for dirpath, dirnames, filenames in os.walk(root):
         # Editing dirnames in place tells os.walk not to descend into those folders.

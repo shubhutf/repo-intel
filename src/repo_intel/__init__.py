@@ -17,7 +17,8 @@ def main() -> None:
     search_parser.add_argument("-k", type=int, default=10, help="number of results (default 10)")
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logging.getLogger("repo_intel").setLevel(logging.INFO)  # our own progress lines (index, embedding)
     chunks = index_repo(args.path)  # test files skipped, the same chunks the eval scores
 
     if args.command == "chunk":
