@@ -2,6 +2,24 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-07: LLM provider for plan generation (Day 11)
+
+Not a quality result yet: setup for plan generation. One plan request = issue + ~10 retrieved chunks, about 6-10K tokens, so the per-minute token limit matters as much as requests per day.
+
+Free-tier limits, read from the Google AI Studio rate-limit page of our own project (requests/min, tokens/min, requests/day):
+
+| Model | RPM | TPM | RPD |
+|---|---|---|---|
+| **Gemini 3.5 Flash Lite (chosen)** | 15 | 250K | **500** |
+| Gemini 3.1 Flash Lite | 15 | 250K | 500 |
+| Gemma 4 31B / 26B (open weights) | 30 | 16K | 14.4K |
+| Gemini 3.8 / 3.6 / 3 Flash, 2.5 Flash Lite | 5-10 | 250K | 20 |
+| Gemini 3.1 Pro, Gemini 4 models (except Hydrogen: 20/day) | 0 | 0 | 0 |
+
+Options considered: Gemini Flash Lite (chosen: 500/day fits the whole 117-issue dev split in one day, 250K tokens/min so the prompt never needs cutting); Groq gpt-oss-120b (backup: fast, 1K/day, but 8K tokens/min is about one of our prompts per minute and 200K tokens/day is ~25 plans; blogs report an unconfirmed cut to 100/day from 2026-12-14); OpenRouter free models (rejected: 50/day, 1,000/day only after buying $10 of credits). Gemma 4 31B is worth comparing later: same key, ~2 prompts/min, so the dev split takes ~1 h. Caveat: Google may use free-tier prompts to improve its models; fine for public open-source code, not for private code.
+
+Client (`llm.py`): plain HTTP to the OpenAI-compatible endpoint, so the provider is three `.env` settings. Retries 429/5xx/network errors with the server's Retry-After or 1, 2, 4, 8 s backoff; fails at once on other errors. First real call: valid JSON back in 1.5 s.
+
 ## 2026-12-07: Incremental re-indexing (Day 10)
 
 Measured first: every `repo-intel search` re-parsed the whole repo (django: 22-48 s depending on disk cache) before a ~1 s search. Change: `update_index` in `engine.py` saves, per file, a fingerprint of its bytes (sha256) and its chunks (`data/cache/index/`). Next run: same fingerprint -> reuse; new or edited -> parse again; gone -> dropped. Test files are now skipped before parsing instead of after. `INDEX_VERSION` makes indexes saved by older chunking code be ignored.
