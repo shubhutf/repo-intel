@@ -36,7 +36,7 @@ METHODS = ("dense", "bm25", "hybrid")
 
 INDEX_DIR = Path("data/cache/index")
 # Bump whenever chunking or the test-file rule changes: indexes saved by older code are then ignored.
-INDEX_VERSION = 1
+INDEX_VERSION = 2  # 2: @overload stubs skipped (Day 15)
 
 
 @dataclass

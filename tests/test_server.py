@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import threading
+import time
 
 import httpx
 import numpy as np
@@ -86,6 +88,55 @@ def test_missing_llm_settings_are_a_clear_error(tmp_path, repo, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no .env here
     with pytest.raises(ToolError, match="LLM_API_KEY"):
         make_state(tmp_path).plan_for_issue(str(repo), "save fails")
+
+
+class SlowModel(FakeModel):
+    """Embeds only after the test says go, so we can look at the server while it is busy."""
+
+    def __init__(self):
+        self.go = threading.Event()
+
+    def encode(self, texts, **kwargs):
+        if len(texts) > 1:  # chunks wait; a one-text call is a search query
+            self.go.wait(timeout=10)
+        return super().encode(texts, **kwargs)
+
+
+def test_a_big_new_repo_is_indexed_in_the_background_with_progress(tmp_path, repo):
+    model = SlowModel()
+    state = RepoIntel(embedder=Embedder(model=model, cache_dir=tmp_path / "cache"), index_dir=tmp_path / "index",
+                      inline_embed_limit=1)  # this repo's 3 functions count as "big"
+    with pytest.raises(ToolError, match="First time searching repo: indexing 3 functions in the background"):
+        state.search_code(str(repo), "save")
+    with pytest.raises(ToolError, match=r"Still indexing repo: 0/3 functions \(0%\)"):
+        state.search_code(str(repo), "save")  # answers at once, even while the job is busy
+
+    model.go.set()
+    for _ in range(100):  # wait for the background job to finish
+        if all(job.finished for job in state._jobs.values()):
+            break
+        time.sleep(0.05)
+    assert "pkg/storage.py" in state.search_code(str(repo), "save")
+    assert (tmp_path / "cache").exists()  # the vectors were saved for the next start
+
+
+def test_a_failed_background_job_is_reported_then_retried(tmp_path, repo):
+    class BrokenModel:
+        def encode(self, texts, **kwargs):
+            raise RuntimeError("out of memory")
+
+    state = RepoIntel(embedder=Embedder(model=BrokenModel(), cache_dir=tmp_path / "cache"),
+                      index_dir=tmp_path / "index", inline_embed_limit=1)
+    with pytest.raises(ToolError, match="First time"):
+        state.search_code(str(repo), "save")
+    for _ in range(100):
+        if all(job.finished for job in state._jobs.values()):
+            break
+        time.sleep(0.05)
+    with pytest.raises(ToolError, match="Indexing repo failed: out of memory. Call again to retry"):
+        state.search_code(str(repo), "save")
+    with pytest.raises(ToolError, match="First time"):  # the retry starts a new job
+        state.search_code(str(repo), "save")
 
 
 def test_the_assistant_sees_both_tools_with_their_descriptions():

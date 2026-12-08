@@ -76,8 +76,10 @@ class Embedder:
             self._model.max_seq_length = self.max_tokens
         return self._model
 
-    def embed_chunks(self, chunks: list[Chunk]) -> np.ndarray:
-        """Return one row per chunk (unit-length vectors), embedding only chunks not in the cache."""
+    def embed_chunks(self, chunks: list[Chunk], save: bool = True) -> np.ndarray:
+        """Return one row per chunk (unit-length vectors), embedding only chunks not in the cache.
+        save=False leaves writing the cache file to the caller (the MCP server embeds a big repo
+        in small slices and saves every few slices, not after each one)."""
         texts = [chunk_text(chunk) for chunk in chunks]
         keys = [self._key(text) for text in texts]
 
@@ -89,7 +91,8 @@ class Embedder:
             vectors = self.model.encode([text for _, text in part], batch_size=16, normalize_embeddings=True)
             for (key, _), vector in zip(part, vectors):
                 self.cache.vectors[key] = vector.astype(np.float32)
-            self.cache.save()
+            if save:
+                self.cache.save()
             logger.info("embedded %d/%d new chunks", start + len(part), len(missing))
 
         if not keys:

@@ -17,6 +17,7 @@ import logging
 import sys
 import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -30,6 +31,31 @@ from repo_intel.search import rank_chunks, rank_files
 
 logger = logging.getLogger(__name__)
 
+# A repo's first search embeds every chunk: ~0.1 s each on this laptop's CPU (measured Day 15:
+# scrapy, 2,651 chunks in 254 s). Up to this many new chunks (~20 s) the call just waits; more
+# (django: 11,000, ~18 min) is longer than an assistant waits for a tool, so it is done in the
+# background and the call returns at once. (Day 15: Flask's 450 inline took 46 s: too long.)
+INLINE_EMBED_LIMIT = 200
+SLICE = 128  # chunks per lock hold in the background: a search on another repo waits at most ~13 s
+SAVE_EVERY_SLICES = 16  # write the cache file every ~2,000 chunks: a stopped job loses at most that
+SECONDS_PER_CHUNK = 0.1  # estimate until the job has measured its own speed
+
+
+@dataclass
+class IndexJob:
+    """Background embedding of one repo, so its progress can be reported on the next calls."""
+
+    total: int
+    done: int = 0
+    started: float = field(default_factory=time.perf_counter)
+    finished: bool = False
+    error: str | None = None
+
+    def minutes_left(self) -> float:
+        elapsed = time.perf_counter() - self.started
+        per_chunk = elapsed / self.done if self.done else SECONDS_PER_CHUNK
+        return (self.total - self.done) * per_chunk / 60
+
 
 class RepoIntel:
     """What makes repeat calls fast: one embedding model and one Searcher (with its BM25 token
@@ -40,11 +66,14 @@ class RepoIntel:
     The SDK runs each tool call in its own thread. A lock lets one search run at a time: the
     embedding cache and the token cache are plain dicts, not built for two writers at once."""
 
-    def __init__(self, embedder=None, llm_client: LLMClient | None = None, index_dir: Path = INDEX_DIR):
+    def __init__(self, embedder=None, llm_client: LLMClient | None = None, index_dir: Path = INDEX_DIR,
+                 inline_embed_limit: int = INLINE_EMBED_LIMIT):
         self._embedder = embedder  # tests pass a fake; None = the real model, loaded on first use
         self._searcher: Searcher | None = None
         self._llm_client = llm_client
         self.index_dir = index_dir
+        self.inline_embed_limit = inline_embed_limit
+        self._jobs: dict[str, IndexJob] = {}  # repo folder -> its background embedding
         self._lock = threading.Lock()
 
     def warm_up(self) -> None:
@@ -83,14 +112,54 @@ class RepoIntel:
         root = Path(repo_path).expanduser()
         if not root.is_dir():
             raise ToolError(f"Not a folder: {repo_path}. Pass the absolute path of a local clone of the repo.")
+        key = str(root.resolve())
         start = time.perf_counter()
+        self._check_job(key, root.name)  # before the lock, so "still indexing" answers at once
         with self._lock:
+            self._check_job(key, root.name)  # again: another call may have started a job while we waited
             chunks = index_repo(root, self.index_dir)
             if not chunks:
                 raise ToolError(f"No Python source files found under {root} (test files are skipped).")
+            embedder = self._get_searcher().embedder
+            new = [c for c in chunks if not embedder.count_cached([c])]
+            if len(new) > self.inline_embed_limit:
+                job = self._jobs[key] = IndexJob(total=len(new))
+                threading.Thread(target=self._embed_in_background, args=(job, new), daemon=True).start()
+                raise ToolError(f"First time searching {root.name}: indexing {len(new):,} functions in the background, "
+                                f"about {job.minutes_left():.0f} min. Call again then; each call reports progress.")
             searched, scores = self._get_searcher().search(chunks, query)
         logger.info("searched %d chunks of %s in %.1fs", len(searched), root.name, time.perf_counter() - start)
         return chunks, searched, scores
+
+    def _check_job(self, key: str, name: str) -> None:
+        """If this repo is being indexed in the background, say how far along it is."""
+        job = self._jobs.get(key)
+        if job is None:
+            return
+        if not job.finished:
+            raise ToolError(f"Still indexing {name}: {job.done:,}/{job.total:,} functions "
+                            f"({job.done / job.total:.0%}), about {max(job.minutes_left(), 1):.0f} min left.")
+        self._jobs.pop(key, None)  # finished: search normally (or retry, if it failed)
+        if job.error:
+            raise ToolError(f"Indexing {name} failed: {job.error}. Call again to retry.")
+
+    def _embed_in_background(self, job: IndexJob, chunks) -> None:
+        """Embed in small slices, taking the lock for one slice at a time, so searches on other
+        repos still get a turn. Progress is saved to the cache file every few slices."""
+        embedder = self._get_searcher().embedder
+        try:
+            for n, first in enumerate(range(0, len(chunks), SLICE), 1):
+                with self._lock:
+                    embedder.embed_chunks(chunks[first:first + SLICE], save=n % SAVE_EVERY_SLICES == 0)
+                job.done = min(first + SLICE, len(chunks))
+            with self._lock:
+                embedder.cache.save()
+            logger.info("indexed %d new functions in %.0fs", job.total, time.perf_counter() - job.started)
+        except Exception as error:  # reported on the next call instead of dying silently in a thread
+            logger.exception("background indexing failed")
+            job.error = str(error) or type(error).__name__
+        finally:
+            job.finished = True
 
     def _get_searcher(self) -> Searcher:
         if self._searcher is None:
@@ -121,8 +190,9 @@ def search_code(repo_path: str, query: str, k: int = 10) -> str:
     issue or question. Returns the top k files and the top k functions/classes, with line numbers.
     Hybrid search (meaning + exact keywords), no LLM, usually a few seconds. Test files are skipped.
 
-    repo_path: absolute path of a local clone. The first search of a large, never-seen repo is slow
-    (every function has to be embedded once); later searches reuse that work.
+    repo_path: absolute path of a local clone. The first search of a large, never-seen repo starts
+    indexing it in the background and says how long it will take; call again then (later calls
+    report progress). After that, searches take seconds.
     query: the issue text, an error message, or a description of the behaviour to find."""
     return state.search_code(repo_path, query, k)
 

@@ -76,6 +76,28 @@ def test_decorators_are_part_of_the_chunk():
     assert chunks["Client.host"].code.startswith("@property")
 
 
+def test_overload_stubs_are_skipped_but_the_real_function_is_kept():
+    source = textwrap.dedent('''\
+        import typing
+        from typing import overload
+
+        class Auth:
+            @overload
+            def __init__(self, user: str) -> None: ...
+            @typing.overload
+            def __init__(self, user: bytes) -> None: ...
+            def __init__(self, user):
+                self.user = user
+
+        @overload
+        def load(x: int) -> int: ...
+        def load(x):
+            return x
+    ''')
+    chunks = [c for c in chunk_source(source, "auth.py") if c.kind != "module"]
+    assert [(c.name, c.start_line) for c in chunks] == [("Auth", 4), ("Auth.__init__", 9), ("load", 14)]
+
+
 def test_line_numbers_match_the_source():
     lines = SAMPLE.splitlines()
     for chunk in chunk_source(SAMPLE, "client.py"):

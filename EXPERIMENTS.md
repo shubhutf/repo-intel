@@ -2,6 +2,36 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-08: Fixes from real use of the MCP server (Day 15)
+
+Both problems were found by using the server for real (Claude Code on today's psf/requests), not by the benchmark.
+
+**1. `@overload` stubs (chunker; `INDEX_VERSION` 1 -> 2).** Type-only `@overload` defs were indexed as functions; on requests #6102 two stubs of `HTTPDigestAuth.__init__` took result slots #1-#2 of the top 3 functions. Measured first, for free (saved chunks + cached vectors, production pipeline with and without stubs):
+
+| | SWE-bench dev (117, code from 2015-2023) | Today's code |
+|---|---|---|
+| Stubs among chunks | 50 of 1.29M (~0%) | requests 6.1%, Flask 3.8% |
+| Stubs in the top-10 chunks | 0 instances | 2 of the top 3 (requests #6102) |
+| Gold chunk is a stub | 0 | - |
+| File / function R@1, R@3, R@5, R@10 without stubs | identical (2 instances moved 1 rank at ranks 17-29) | - |
+
+Decision: skip stubs in the chunker (the undecorated implementation keeps its chunk). Neutral on the benchmark, helps modern code. Lesson: SWE-bench Lite's older code is blind to problems of modern Python; checking real current repos is part of evaluation.
+
+**2. First search of a big, never-seen repo.** It must embed every function (~0.1 s each here), longer than an assistant waits for a tool. Options: background indexing with progress replies (chosen: works with every client); one long call with progress notifications (rejected: client timeouts differ, some ~1 min); document "run `repo-intel embed` first" (rejected: users hit a frozen tool before reading docs). Over 200 new functions, the call starts a background job and returns at once; later calls report progress; the job takes the lock for 128 functions at a time so other repos can still be searched; a failed job is reported once and retried on the next call.
+
+Measured through MCP over stdio on unseen repos (shallow clones of today's Flask and Scrapy):
+
+| | Time |
+|---|---|
+| Scrapy (2,651 functions), first call | 7 s: "indexing 2,651 functions in the background, about 3 min" |
+| Scrapy, progress calls | 0.0 s each |
+| Scrapy, background indexing | 254 s (96 ms per function, not the 65 ms assumed: estimate and limits retuned) |
+| Scrapy, search once indexed | 1.6 s (top: `linkextractors/lxmlhtml.py`, `spiders/crawl.py`) |
+| requests search while Scrapy indexed (256 per slice) | 12-24 s, so slices cut to 128 |
+| Flask (450 functions) embedded within the call | 46 s, so the inline limit was cut from 500 to 200 |
+
+A bug the tests caught: progress calls first waited for the lock (held by the job for one slice); job status is now checked before taking the lock.
+
 ## 2026-12-08: MCP server (Day 14)
 
 Not a quality change (same `engine.py` + `plan.py`, so the same results): a long-running process so assistants can call the engine, and so the model is loaded once instead of on every run (the Day 10 finding).

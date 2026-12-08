@@ -97,4 +97,4 @@ Add it to the assistant's MCP config (Claude Code: `.mcp.json` in the project yo
 }
 ```
 
-`--directory` makes the server run from the repo-intel folder, where it finds `.env` and its caches. `HF_HUB_OFFLINE=1` skips a Hugging Face check on every start (remove it for the very first run, which downloads the embedding model). The first search of a large repo embeds every function once (django: ~10 min on a laptop CPU); run `uv run repo-intel embed /path/to/repo` beforehand so the assistant's first call doesn't wait.
+`--directory` makes the server run from the repo-intel folder, where it finds `.env` and its caches. `HF_HUB_OFFLINE=1` skips a Hugging Face check on every start (remove it for the very first run, which downloads the embedding model). The first search of a repo embeds every function once (~0.1 s each on a laptop CPU). Small repos are done within the call; for a large one (e.g. scrapy, 2,651 functions, ~4 min) the server replies at once that it is indexing in the background, and later calls report progress instead of hanging. To have it ready beforehand: `uv run repo-intel embed /path/to/repo`.

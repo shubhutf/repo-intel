@@ -152,6 +152,8 @@ def _collect(nodes: list[ast.stmt], lines: list[str], file_path: str, parent: st
     """Add a chunk for each function/class in `nodes`, recursing into class bodies."""
     for node in nodes:
         if isinstance(node, FUNCTION_NODES):
+            if _is_overload_stub(node):
+                continue
             name = f"{parent}.{node.name}" if parent else node.name
             kind = "method" if parent else "function"
             start = _start_line(node)
@@ -192,6 +194,19 @@ def _strip_method_bodies(class_node: ast.ClassDef):
             child.body = (child.body[:1] if has_docstring else []) + [ast.Expr(ast.Constant(...))]
         elif isinstance(child, ast.ClassDef):
             _strip_method_bodies(child)
+
+
+def _is_overload_stub(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """`@overload` (or `@typing.overload`) defs only declare type hints; the real code is in the
+    undecorated def after them, which gets its own chunk. Day 15: stubs were 4-6% of the chunks of
+    today's requests and Flask and took 2 of the top 4 results of a real search; on the older
+    SWE-bench dev code they are ~0%, never in the top 10 and never the answer (recall unchanged)."""
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Name) and decorator.id == "overload":
+            return True
+        if isinstance(decorator, ast.Attribute) and decorator.attr == "overload":
+            return True
+    return False
 
 
 def _start_line(node: ast.stmt) -> int:
