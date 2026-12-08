@@ -10,7 +10,7 @@ Developers new to a codebase (open-source contributors, new hires) spend hours t
 
 1. **Retrieval (RAG):** split the repo into one chunk per function/class using Python's `ast`, embed the chunks, and search them against the issue text.
 2. **Plan generation:** feed the retrieved code and the issue to an LLM to get a structured plan, then check that every file it mentions really exists.
-3. **MCP server:** expose the engine to Claude Code, Cursor and other assistants.
+3. **MCP server:** expose the engine to Claude Code, Cursor and other assistants (done, see below).
 4. **Agent:** let the model follow call chains with tools (`search_code`, `read_file`, `find_references`, `list_directory`).
 
 ## Evaluation
@@ -39,7 +39,7 @@ Ceiling (the right file / function was among the code shown): 89.7% / 67.0%.
 
 ## Status
 
-Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval, incremental re-indexing (only changed files are parsed again: django re-index 22 s -> 0.4 s when nothing changed); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`); plan generation with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), with a check that every file and function it names exists. Next: MCP server.
+Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval, incremental re-indexing (only changed files are parsed again: django re-index 22 s -> 0.4 s when nothing changed); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`); plan generation with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), with a check that every file and function it names exists; an MCP server (`search_code`, `plan_for_issue`) that keeps the model loaded between calls. Next: AI agent.
 
 ## Setup
 
@@ -78,3 +78,23 @@ HTTPDigestAuth fails to handle non-latin string/bytes credentials correctly by e
 ```
 
 Checked by hand: right file and function. `build_digest_header` puts `self.username` into f-strings, so a bytes username becomes `b'...'` in the header, the exact bug in the issue.
+
+## Use it from an AI coding assistant (MCP server)
+
+`repo-intel-mcp` is an [MCP](https://modelcontextprotocol.io) server with two tools, `search_code` and `plan_for_issue`, so assistants such as Claude Code or Cursor can call the engine themselves. It stays running between calls: the model loads once, so after the first call a search on `psf/requests` takes ~0.1 s instead of ~14 s per CLI run.
+
+Add it to the assistant's MCP config (Claude Code: `.mcp.json` in the project you work on; Cursor: `.cursor/mcp.json`), with the path of your repo-intel clone:
+
+```json
+{
+  "mcpServers": {
+    "repo-intel": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/repo-intel", "run", "repo-intel-mcp"],
+      "env": { "HF_HUB_OFFLINE": "1" }
+    }
+  }
+}
+```
+
+`--directory` makes the server run from the repo-intel folder, where it finds `.env` and its caches. `HF_HUB_OFFLINE=1` skips a Hugging Face check on every start (remove it for the very first run, which downloads the embedding model). The first search of a large repo embeds every function once (django: ~10 min on a laptop CPU); run `uv run repo-intel embed /path/to/repo` beforehand so the assistant's first call doesn't wait.

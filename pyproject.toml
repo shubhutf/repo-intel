@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "httpx>=0.29.0",
+    "mcp>=2.3.0",
     "numpy>=2.5.5",
     "python-dotenv>=1.2.4",
     "sentence-transformers>=6.3.0",
@@ -16,6 +17,7 @@ dependencies = [
 
 [project.scripts]
 repo-intel = "repo_intel:main"
+repo-intel-mcp = "repo_intel.server:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

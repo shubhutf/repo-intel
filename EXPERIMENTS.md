@@ -2,6 +2,26 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-08: MCP server (Day 14)
+
+Not a quality change (same `engine.py` + `plan.py`, so the same results): a long-running process so assistants can call the engine, and so the model is loaded once instead of on every run (the Day 10 finding).
+
+Options considered: the official Python MCP SDK, `mcp` 2.3.0 (chosen: a tool is a plain function with a decorator, the SDK handles the protocol; note v2 renamed `FastMCP` to `MCPServer`); writing the JSON-RPC protocol by hand (rejected: ~300 lines of plumbing, easy to get subtly wrong); a plain HTTP API (rejected: assistants can't call it without custom glue, which is what MCP standardises). Transport: stdio (the assistant starts the server as a child process; nothing leaves the machine).
+
+Design: one `Embedder` + one `Searcher` for the life of the process; the model starts loading in a background thread as soon as the server starts. The repo is re-indexed on every call (incremental, so cheap, and it sees edits made since the last call). One lock around indexing + search (the SDK runs each call in a thread; the caches are plain dicts); the LLM call runs outside it. Expected failures (wrong folder, missing `.env`, bad issue link, LLM down) come back as readable tool errors, not crashes.
+
+Measured on `psf/requests` (22 files, 323 chunks), server spawned exactly as an assistant does (`uv --directory ... run repo-intel-mcp` over stdio, `HF_HUB_OFFLINE=1`):
+
+| | Time |
+|---|---|
+| CLI `repo-intel search` (every run) | 14.6 s, 14.0 s |
+| Server: connect | 2.5 s |
+| Server: 1st search (waits for the model, loading since start) | 11.1 s |
+| Server: 2nd and 3rd search | **0.1 s** each |
+| Server: `plan_for_issue` on requests #6102 | 4.5 s (same file and function as the CLI on Day 13) |
+
+The very first run after installing the SDK took 92 s for the first search (cold disk cache: Windows reading thousands of PyTorch files for the first time, likely slowed by OneDrive/antivirus); the next start took 11 s. Known limit: the first search of a large, never-seen repo has to embed every chunk (django ~10 min on this CPU), longer than an assistant may wait; run `repo-intel embed <repo>` first.
+
 ## 2026-12-07: Plan generation on the whole dev split, and 3 chunks per file (Day 12)
 
 All 117 dev issues, Gemini 3.5 Flash Lite, temperature 0, same search as the CLI (hybrid + BM25 windows + examples skipped). The LLM sees the issue and code from search's top 10 files and returns a JSON plan. "First file right" = the plan's first file is one the real fix changed; "first function right" = its first named function is a gold chunk (over the 112 fixes that edit an existing function). Note: this function metric counts *any* gold function at rank 1, so search's own number (28.6%) is higher than the Function R@1 in the retrieval table (23.4%), which averages over all gold functions and counts ties against us.
