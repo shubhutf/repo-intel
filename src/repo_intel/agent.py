@@ -25,29 +25,29 @@ import numpy as np
 from repo_intel.chunker import SKIP_DIRS, Chunk
 from repo_intel.engine import Searcher
 from repo_intel.llm import LLMClient, LLMError
-from repo_intel.plan import MAX_ISSUE_CHARS, Plan, check_plan, parse_plan
+from repo_intel.plan import Plan, build_messages, check_plan, parse_plan, select_context
 from repo_intel.search import format_results
 
 logger = logging.getLogger(__name__)
 
-MAX_STEPS = 8  # LLM calls that may ask for tools; then one more call must answer (cost: ~9 calls max)
+MAX_STEPS = 4  # LLM calls that may ask for tools; then one more must answer (cost: 5 calls max). Day 17: was 8
 MAX_RESULT_CHARS = 6_000  # per tool result (~1.5K tokens): the history is resent on every step
 MAX_READ_LINES = 150
 MAX_REFERENCES = 20
 
 AGENT_PROMPT = """You help a developer who is new to a codebase fix a GitHub issue.
-Find which files and functions need to change. You can explore the repository with tools:
-- search_code: hybrid search over all functions and classes (start here).
+Find which files and functions need to change. You get the issue and the code a search engine
+found for it (the most likely places, but some are unrelated). If that code already shows what
+needs to change, answer right away. If not, explore the repository with tools:
+- search_code: hybrid search over all functions and classes (try other words: error messages,
+  function names, concepts).
 - read_file: read lines of a file, to check what the code really does.
 - find_references: where a function or class name is used (follow calls up or down).
 - list_directory: see what a folder contains.
-
-How to work:
-- Start with search_code using words from the issue. If results look unrelated, search again
-  with other words (error messages, function names, concepts).
-- Read the code before you decide. The place where a bug shows up is often not where it is caused:
-  follow the calls with find_references and read_file.
-- You have a limited number of steps: stop exploring once you are confident.
+Test files are not indexed: do not look for tests, find the code that needs fixing.
+The place where a bug shows up is often not where it is caused: follow the calls.
+Every tool step costs time and you have a limited number (shown after each result).
+Answer as soon as you have read the code you would change.
 
 When you are done, reply (with no tool call) with JSON only, in this shape:
 {
@@ -57,7 +57,7 @@ When you are done, reply (with no tool call) with JSON only, in this shape:
   ],
   "steps": ["step 1", "step 2"]
 }
-Rules: only name files and functions you saw in tool results, named exactly as shown there.
+Rules: only name files and functions you saw in the snippets or tool results, named exactly as shown there.
 Order files from most to least likely. Usually 1-2 files are enough. Steps must be concrete."""
 
 FINAL_NUDGE = "You are out of steps. Give your final answer now, as the JSON described at the start."
@@ -210,10 +210,16 @@ class AgentResult:
 def run_agent(client: LLMClient, issue: str, tools: AgentTools, max_steps: int = MAX_STEPS) -> AgentResult:
     """Let the LLM explore with tools, then return its plan (checked like a one-shot plan)."""
     start = time.perf_counter()
-    messages = [{"role": "system", "content": AGENT_PROMPT},
-                {"role": "user", "content": f"Issue:\n{issue[:MAX_ISSUE_CHARS]}"}]
+    # Start where one-shot starts (Day 17): the issue plus the code search found for it, built by
+    # the same plan.py functions. If that is enough, the agent answers in one call, like one-shot;
+    # it only explores when it isn't. (Day 16, starting from the issue alone: every run used all steps.)
+    searched, scores = tools.searcher.search(tools.chunks, issue)
+    context = select_context(searched, scores)
+    tools.seen_files.update(chunk.file_path for chunk in context)
+    one_shot_question = build_messages(issue, context)[1]["content"]
+    messages = [{"role": "system", "content": AGENT_PROMPT}, {"role": "user", "content": one_shot_question}]
     steps, calls = [], 0
-    for _ in range(max_steps):
+    for step in range(max_steps):
         message = client.chat_with_tools(messages, TOOL_SPECS)
         calls += 1
         messages.append(message)  # unchanged: it may carry a signature Gemini needs back
@@ -229,7 +235,9 @@ def run_agent(client: LLMClient, issue: str, tools: AgentTools, max_steps: int =
             result = tools.run(name, arguments) if isinstance(arguments, dict) else "Error: arguments must be a JSON object."
             steps.append(f"{name}({json.dumps(arguments)[:150]}) -> {result.splitlines()[0][:100] if result else ''}")
             logger.info("agent step %d: %s", len(steps), steps[-1])
-            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "name": name, "content": result})
+            left = max_steps - step - 1
+            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "name": name,
+                             "content": f"{result}\n\n[{left} tool steps left]"})
     else:  # out of steps without an answer: one last call that may not use tools
         messages.append({"role": "user", "content": FINAL_NUDGE})
         message = client.chat_with_tools(messages, TOOL_SPECS, tool_choice="none")
@@ -244,5 +252,5 @@ def run_agent(client: LLMClient, issue: str, tools: AgentTools, max_steps: int =
         message = client.chat_with_tools(messages, TOOL_SPECS, tool_choice="none")
         calls += 1
         data = parse_plan(message.get("content") or "")
-    plan = check_plan(data, tools.chunks, context=[])
+    plan = check_plan(data, tools.chunks, context)
     return AgentResult(plan, steps, calls, set(tools.seen_files), time.perf_counter() - start)

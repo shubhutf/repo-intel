@@ -2,6 +2,23 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-08: Agent vs one-shot, first 71 dev issues (Day 17)
+
+Changes before the run, after the Day 16 smoke test: (1) the agent starts from the one-shot context (issue + search's top files, 3 chunks each) so it can answer at once; (2) each tool result ends with "[N tool steps left]"; (3) the prompt says test files are not indexed. Re-run on the same 5 issues: 3/5 right (v1: 4/5), ~7.8 calls per issue (v1: 9), and it still searched for test files 7 times on `django-11039`. The prompt alone did not cut cost, so (4) the step limit went from 8 to 4 (at most 5 calls per issue, 6 if the answer is invalid JSON and must be asked again). Options: a hard step limit (chosen: simple, caps cost for sure); blocking test-file searches inside the tools (rejected: guessing what a "test query" is, and fixes only one kind of wasted step); a token budget (rejected: more code for the same effect).
+
+Run: the first 75 dev issues (today's free-tier quota). 4 failed on Gemini 503 after 5 retries and are not counted (they run again on Day 18 with the other 42). Compared with the one-shot plan (3 chunks per file, Day 12) on the same 71 issues:
+
+| Same 71 dev issues | First file right | First function right (67 fixes edit an existing function) | LLM calls per issue | Median time |
+|---|---|---|---|---|
+| Search alone (top result) | 60.6% (43) | - | 0 | - |
+| One-shot plan | 85.9% (61) | 59.7% (40) | 1 | - |
+| **Agent (4 tool steps)** | **90.1% (64)** | **76.1% (51)** | **4.2** (297 total) | 24 s |
+
+- Per issue: file pick gained 4, lost 1 (`django-12113`); function pick gained 13, lost 2. The function gain is the real effect: the agent reads the file around the candidate and picks the right method.
+- Calls: 7 issues answered at once (1 call), 46 used the whole budget (5). Gold file seen by the agent: 69/71 (97.2%).
+- "Made-up" names: 3 plans (one-shot: 0) name functions that do not exist, e.g. `MCodePrinter._print_Derivative` on `sympy-12171`, where the real fix *adds* that method. The check flags new functions as made up; it should tell "a new function in an existing class/file" apart from a real hallucination. To fix.
+- Not final: 71 of 117 issues, dev split (used for tuning). Results: `eval/results/agent_gemini-3.5-flash-lite_dev.jsonl`; the 5-issue re-run: `agent_gemini-3.5-flash-lite_v2smoke_dev.jsonl`.
+
 ## 2026-12-08: Agent, first smoke test (Day 16)
 
 Not a result yet (5 issues, chosen mostly where one-shot failed). The agent (`src/repo_intel/agent.py`) gives the LLM four tools (`search_code` through the shared `engine.py` pipeline, `read_file`, `find_references`, `list_directory`) and a loop of at most 8 tool-calling steps, then one forced answer; the final plan goes through the same hallucination check as one-shot. In the eval it reads files at each issue's base commit straight from git (`GitFiles`), no checkout. Gemini's OpenAI-compatible endpoint supports tool calling; its reply carries a `thought_signature` that must be sent back unchanged.
@@ -16,7 +33,7 @@ Options considered: a hand-written loop on `llm.py` (chosen: ~100 lines, every s
 | pytest-5221 | right file, wrong function | right (`_showfixtures_main`) | 9 | 131 s |
 | sympy-12236 | wrong file | wrong file (followed `apart` -> `parallel_poly_from_expr`, ran out of steps) | 9 | 55 s |
 
-Findings to act on before the full run: (1) it never stopped early: every issue used all 9 calls, so the 117 dev issues would cost ~1,050 calls (over 2 days of the 500/day free tier); (2) on django-11039 it spent 5 searches looking for test files, which are deliberately not indexed: the prompt should say so; (3) times are dominated by Gemini latency today (read timeouts and 503s, all retried). Results: `eval/results/agent_gemini-3.5-flash-lite_dev.jsonl`.
+Findings to act on before the full run: (1) it never stopped early: every issue used all 9 calls, so the 117 dev issues would cost ~1,050 calls (over 2 days of the 500/day free tier); (2) on django-11039 it spent 5 searches looking for test files, which are deliberately not indexed: the prompt should say so; (3) times are dominated by Gemini latency today (read timeouts and 503s, all retried). Results: `eval/results/agent_gemini-3.5-flash-lite_v1_dev.jsonl`.
 
 ## 2026-12-08: Fixes from real use of the MCP server (Day 15)
 

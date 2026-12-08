@@ -134,9 +134,22 @@ def test_the_agent_calls_tools_sends_results_back_then_plans(tools):
     assert [s.split("(")[0] for s in result.steps] == ["search_code", "read_file"]
     last_request = seen[-1]["messages"]
     assert last_request[-1] == {"role": "tool", "tool_call_id": "c2", "name": "read_file",
-                                "content": "5: def write(path):\n6:     open(path, 'w')\n(file has 6 lines; showing 5-6)"}
+                                "content": "5: def write(path):\n6:     open(path, 'w')\n(file has 6 lines; showing 5-6)"
+                                           "\n\n[2 tool steps left]"}
     assert [f.path for f in result.plan.files] == ["pkg/storage.py"]
     assert result.plan.hallucinations == []  # checked against the index like a one-shot plan
+
+
+def test_the_agent_starts_with_what_one_shot_sees_and_can_answer_at_once(tools):
+    seen = []
+    llm = scripted_llm([{"role": "assistant", "content": json.dumps(PLAN)}], seen)
+    result = run_agent(llm, "Saving a file fails: save save", tools)
+    first_question = seen[0]["messages"][1]["content"]
+    assert first_question.startswith("## Issue\nSaving a file fails")
+    assert "## Code snippets found by search" in first_question
+    assert "pkg/storage.py :: save_file" in first_question  # the snippets one-shot would show
+    assert result.llm_calls == 1 and result.steps == []
+    assert any(c.name == "save_file" for c in result.plan.context)
 
 
 def test_out_of_steps_forces_an_answer_without_tools(tools):
@@ -156,7 +169,7 @@ def test_broken_json_arguments_and_answers_are_retried(tools):
     llm = scripted_llm([bad_call, {"role": "assistant", "content": "I think it is storage.py"},
                         {"role": "assistant", "content": json.dumps(PLAN)}], seen)
     result = run_agent(llm, "Saving fails", tools)
-    assert seen[1]["messages"][-1]["content"] == "Error: arguments must be a JSON object."
+    assert seen[1]["messages"][-1]["content"] == "Error: arguments must be a JSON object.\n\n[3 tool steps left]"
     assert seen[2]["messages"][-1]["content"].startswith("That was not valid JSON")
     assert result.llm_calls == 3 and result.plan.files[0].path == "pkg/storage.py"
 
