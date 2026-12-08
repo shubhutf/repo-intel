@@ -6,12 +6,25 @@ Given a GitHub issue, find **where** in an unfamiliar codebase the change needs 
 
 Developers new to a codebase (open-source contributors, new hires) spend hours tracing which files matter before they can write a single line. AI coding assistants have the same problem: they are only as good as the code context they retrieve.
 
-## How it works (planned)
+## How it works
 
-1. **Retrieval (RAG):** split the repo into one chunk per function/class using Python's `ast`, embed the chunks, and search them against the issue text.
-2. **Plan generation:** feed the retrieved code and the issue to an LLM to get a structured plan, then check that every file it mentions really exists.
-3. **MCP server:** expose the engine to Claude Code, Cursor and other assistants (done, see below).
-4. **Agent:** let the model follow call chains with tools (`search_code`, `read_file`, `find_references`, `list_directory`).
+```mermaid
+flowchart LR
+    R[Python repo] --> C["AST chunker<br/>one chunk per function / class"]
+    C --> I["Index<br/>cached embeddings (bge-small)<br/>+ BM25, re-index changed files only"]
+    Q[GitHub issue] --> S
+    I --> S["Hybrid search<br/>dense + BM25, rank fusion"]
+    S --> P["LLM plan<br/>files, functions, why, steps"]
+    P --> V["Check<br/>every name exists in the repo"]
+    V --> O["CLI / MCP server"]
+    S -.-> A["Agent (experimental)<br/>search, read, references, list"]
+    A -.-> V
+```
+
+1. **Retrieval (RAG):** split the repo into one chunk per function/class with Python's `ast`, embed the chunks on the CPU (cached, so unchanged code is never embedded twice), and search them against the issue text with dense + BM25 keyword search, fused by rank.
+2. **Plan generation:** give the issue and the best code to an LLM and get a structured plan back; every file and function it names is checked against the repo, so made-up names are caught.
+3. **MCP server:** the engine as tools (`search_code`, `plan_for_issue`) for Claude Code, Cursor and other assistants (see below).
+4. **Agent (experimental, eval only so far):** instead of one LLM call, the model can use tools (`search_code`, `read_file`, `find_references`, `list_directory`) for up to 4 steps to follow the code before answering.
 
 ## Evaluation
 
@@ -37,9 +50,27 @@ The current row is measured through the same code the `repo-intel search` comman
 
 Ceiling (the right file / function was among the code shown): 89.7% / 67.0%.
 
+**Agent vs one-shot plan** (in progress: 81 of the 117 dev issues so far, same issues for both; the rest run when the free daily LLM quota resets). The agent starts from the same search results, then may use up to 4 tool steps.
+
+| Method (same 81 issues) | First file right | First function right (76 issues) | LLM calls per issue |
+|---|---|---|---|
+| One-shot plan | 85.2% | 59.2% | 1 |
+| **Agent** | **90.1%** | **75.0%** | 4.1 |
+
+The gain is mostly in the function: the agent opens the file around a candidate and picks the right method. Not final until all 117 are done; details and the step-limit experiments in `EXPERIMENTS.md`.
+
 ## Status
 
-Under construction. Done: AST chunking, cached embeddings, vector search, eval harness + baseline, hybrid search (BM25 + dense), BM25 windows for long chunks, skipping example scripts, one shared search pipeline for the CLI and the eval, incremental re-indexing (only changed files are parsed again: django re-index 22 s -> 0.4 s when nothing changed); cross-encoder reranking tried and rejected (worse and too slow on CPU, see `EXPERIMENTS.md`); plan generation with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), with a check that every file and function it names exists; an MCP server (`search_code`, `plan_for_issue`) that keeps the model loaded between calls. Next: AI agent.
+Done:
+- **Retrieval:** AST chunking, cached embeddings, hybrid search (BM25 + dense, BM25 reads long chunks in windows), example scripts skipped, incremental re-indexing (django: 22 s -> 0.4 s when nothing changed). Cross-encoder reranking was tried and rejected (worse and too slow on CPU).
+- **Evaluation:** SWE-bench Lite harness with a fixed dev/test split, file- and function-level recall, baseline recorded first; every change logged in `EXPERIMENTS.md`.
+- **Plan generation** with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), checked for made-up files and functions (a function the fix would *add* is shown as new, not as an error).
+- **MCP server** (`search_code`, `plan_for_issue`) that keeps the model loaded between calls and indexes big repos in the background.
+- **Agent** loop with 4 tools, measured against one-shot (above).
+
+Next: finish the agent measurement on all 117 dev issues, decide whether `plan_for_issue` should use it, then report the held-out test split (183 issues, not touched yet) and test on repos outside SWE-bench.
+
+Limits: Python only; all numbers so far are on the dev split, which was used for tuning.
 
 ## Setup
 
@@ -98,3 +129,7 @@ Add it to the assistant's MCP config (Claude Code: `.mcp.json` in the project yo
 ```
 
 `--directory` makes the server run from the repo-intel folder, where it finds `.env` and its caches. `HF_HUB_OFFLINE=1` skips a Hugging Face check on every start (remove it for the very first run, which downloads the embedding model). The first search of a repo embeds every function once (~0.1 s each on a laptop CPU). Small repos are done within the call; for a large one (e.g. scrapy, 2,651 functions, ~4 min) the server replies at once that it is indexing in the background, and later calls report progress instead of hanging. To have it ready beforehand: `uv run repo-intel embed /path/to/repo`.
+
+## License
+
+MIT, see `LICENSE`.
