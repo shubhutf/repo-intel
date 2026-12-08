@@ -27,7 +27,7 @@ from repo_intel.engine import INDEX_DIR, Searcher, index_repo
 from repo_intel.issues import IssueError, read_issue
 from repo_intel.llm import LLMClient, LLMError, load_config
 from repo_intel.plan import format_plan, generate_plan
-from repo_intel.search import rank_chunks, rank_files
+from repo_intel.search import format_results
 
 logger = logging.getLogger(__name__)
 
@@ -85,15 +85,7 @@ class RepoIntel:
 
     def search_code(self, repo_path: str, query: str, k: int = 10) -> str:
         chunks, searched, scores = self._search(repo_path, query)
-        lines = [f"Top {k} files:"]
-        for rank, hit in enumerate(rank_files(searched, scores, k), 1):
-            c = hit.best_chunk
-            lines.append(f"{rank:>2}. {hit.file_path}  (best match: {c.name}, lines {c.start_line}-{c.end_line})")
-        lines.append(f"\nTop {k} functions and classes:")
-        for rank, hit in enumerate(rank_chunks(searched, scores, k), 1):
-            c = hit.chunk
-            lines.append(f"{rank:>2}. {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
-        return "\n".join(lines)
+        return format_results(searched, scores, k)
 
     def plan_for_issue(self, repo_path: str, issue: str) -> str:
         try:  # cheap checks first, like the CLI: a bad link fails in a second, not after indexing

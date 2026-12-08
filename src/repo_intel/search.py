@@ -64,6 +64,19 @@ def rank_files(chunks: list[Chunk], scores: np.ndarray, k: int) -> list[FileHit]
     return sorted(best.values(), key=lambda hit: hit.score, reverse=True)[:k]
 
 
+def format_results(chunks: list[Chunk], scores: np.ndarray, k: int = 10) -> str:
+    """Search results as text for an LLM or an assistant: the top files, then the top functions."""
+    lines = [f"Top {k} files:"]
+    for rank, hit in enumerate(rank_files(chunks, scores, k), 1):
+        c = hit.best_chunk
+        lines.append(f"{rank:>2}. {hit.file_path}  (best match: {c.name}, lines {c.start_line}-{c.end_line})")
+    lines.append(f"\nTop {k} functions and classes:")
+    for rank, hit in enumerate(rank_chunks(chunks, scores, k), 1):
+        c = hit.chunk
+        lines.append(f"{rank:>2}. {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
+    return "\n".join(lines)
+
+
 def ranks(scores: np.ndarray) -> np.ndarray:
     """Rank of each item, 1 = highest score. Ties share the best rank: rank = 1 + how many
     items score strictly higher. (BM25 gives thousands of chunks exactly 0; their order

@@ -82,6 +82,23 @@ class LLMClient:
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise LLMError(f"Unexpected response: {response.text[:300]}") from error
 
+    def chat_with_tools(self, messages: list[dict], tools: list[dict], tool_choice: str = "auto",
+                        temperature: float = 0.0) -> dict:
+        """Send a conversation plus the tools the model may ask for. Returns the model's whole
+        message: either text ("content") or requests to run tools ("tool_calls"). Append it to
+        `messages` unchanged: Gemini puts a signature in it that must come back on the next call.
+        tool_choice="none" forbids tool calls (used to make the agent answer when out of steps)."""
+        body = {"model": self.config.model, "messages": messages, "tools": tools, "tool_choice": tool_choice,
+                "temperature": temperature}
+        response = self._request("POST", "chat/completions", body)
+        try:
+            message = response.json()["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            raise LLMError(f"Unexpected response: {response.text[:300]}") from error
+        if not isinstance(message, dict):
+            raise LLMError(f"Unexpected response: {response.text[:300]}")
+        return message
+
     def list_models(self) -> list[str]:
         """Model ids this key can use (handy to find the exact model name)."""
         response = self._request("GET", "models")

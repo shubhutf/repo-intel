@@ -2,6 +2,22 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-08: Agent, first smoke test (Day 16)
+
+Not a result yet (5 issues, chosen mostly where one-shot failed). The agent (`src/repo_intel/agent.py`) gives the LLM four tools (`search_code` through the shared `engine.py` pipeline, `read_file`, `find_references`, `list_directory`) and a loop of at most 8 tool-calling steps, then one forced answer; the final plan goes through the same hallucination check as one-shot. In the eval it reads files at each issue's base commit straight from git (`GitFiles`), no checkout. Gemini's OpenAI-compatible endpoint supports tool calling; its reply carries a `thought_signature` that must be sent back unchanged.
+
+Options considered: a hand-written loop on `llm.py` (chosen: ~100 lines, every step visible and explainable); an agent framework (LangChain/LangGraph, OpenAI Agents SDK; rejected: hides the loop, heavy dependencies).
+
+| Issue | One-shot (3 per file) | Agent | LLM calls | Time |
+|---|---|---|---|---|
+| django-11039 | right | right (file + function) | 9 | 212 s |
+| django-14016 | wrong file | right (`Q._combine`) | 9 | 186 s |
+| requests-3362 | wrong file | right (`stream_decode_response_unicode`) | 9 | 37 s |
+| pytest-5221 | right file, wrong function | right (`_showfixtures_main`) | 9 | 131 s |
+| sympy-12236 | wrong file | wrong file (followed `apart` -> `parallel_poly_from_expr`, ran out of steps) | 9 | 55 s |
+
+Findings to act on before the full run: (1) it never stopped early: every issue used all 9 calls, so the 117 dev issues would cost ~1,050 calls (over 2 days of the 500/day free tier); (2) on django-11039 it spent 5 searches looking for test files, which are deliberately not indexed: the prompt should say so; (3) times are dominated by Gemini latency today (read timeouts and 503s, all retried). Results: `eval/results/agent_gemini-3.5-flash-lite_dev.jsonl`.
+
 ## 2026-12-08: Fixes from real use of the MCP server (Day 15)
 
 Both problems were found by using the server for real (Claude Code on today's psf/requests), not by the benchmark.
