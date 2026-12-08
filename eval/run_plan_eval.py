@@ -92,6 +92,7 @@ def main():
             "llm_first_function_right": bool(hits) and hits[0],
             "llm_any_function_right": any(hits),
             "hallucinations": plan.hallucinations,
+            "new_functions": plan.new_functions,
             "summary": plan.summary,
             "functions": {f.path: f.functions for f in plan.files},
             "steps": plan.steps,

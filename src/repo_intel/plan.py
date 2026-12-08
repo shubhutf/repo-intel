@@ -46,7 +46,8 @@ class PlannedFile:
     functions: list[str]
     reason: str
     exists: bool = True  # is this file in the index?
-    unknown_functions: list[str] = field(default_factory=list)  # named by the LLM, not found in the file
+    unknown_functions: list[str] = field(default_factory=list)  # named by the LLM, can't be in this file
+    new_functions: list[str] = field(default_factory=list)  # not in the file yet, but could be added by the fix
 
 
 @dataclass
@@ -62,6 +63,11 @@ class Plan:
         bad = [f.path for f in self.files if not f.exists]
         bad += [f"{f.path}::{name}" for f in self.files for name in f.unknown_functions]
         return bad
+
+    @property
+    def new_functions(self) -> list[str]:
+        """Functions the plan names that aren't in the code yet: meant to be added, or made up."""
+        return [f"{f.path}::{name}" for f in self.files for name in f.new_functions]
 
 
 def select_context(
@@ -124,8 +130,13 @@ def check_plan(data: dict, all_chunks: list[Chunk], context: list[Chunk]) -> Pla
         path = str(entry["path"]).strip().removeprefix("./")
         functions = [str(name) for name in entry.get("functions") or []]
         known = names_by_file.get(path)
-        unknown = [name for name in functions if known is None or not _function_exists(name, known)]
-        files.append(PlannedFile(path, functions, str(entry.get("reason", "")), known is not None, unknown))
+        unknown, new = [], []
+        for name in functions:
+            if known is None:
+                unknown.append(name)
+            elif not _function_exists(name, known):
+                (new if _could_be_new(name, known) else unknown).append(name)
+        files.append(PlannedFile(path, functions, str(entry.get("reason", "")), known is not None, unknown, new))
 
     steps = [str(step) for step in data.get("steps") or []]
     return Plan(str(data.get("summary", "")), files, steps, context)
@@ -133,6 +144,15 @@ def check_plan(data: dict, all_chunks: list[Chunk], context: list[Chunk]) -> Pla
 
 def _function_exists(name: str, known: set[str]) -> bool:
     return any(name_matches(name, k) for k in known)
+
+
+def _could_be_new(name: str, known: set[str]) -> bool:
+    """A missing name can still be a fair answer when the fix *adds* it (Day 18: sympy-12171's
+    fix adds MCodePrinter._print_Derivative). Accept "Class.method" if the class is in the file,
+    and a plain "helper" in a file that exists. Names alone can't tell "new" from "made up",
+    so these are shown to the user as new, to check by hand."""
+    owner, dot, _ = name.strip().removesuffix("()").rpartition(".")
+    return not dot or _function_exists(owner, known) or any(k.startswith(owner + ".") for k in known)
 
 
 def name_matches(llm_name: str, chunk_name: str) -> bool:
@@ -150,7 +170,12 @@ def format_plan(plan: Plan, chunks: list[Chunk]) -> str:
         lines.append(f"\n{n}. **{planned.path}**" + ("" if planned.exists else "  (WARNING: no such file)"))
         for name in planned.functions:
             found = next((c for c in chunks if c.file_path == planned.path and name_matches(name, c.name)), None)
-            where = f"lines {found.start_line}-{found.end_line}" if found else "WARNING: not found in this file"
+            if found:
+                where = f"lines {found.start_line}-{found.end_line}"
+            elif name in planned.new_functions:
+                where = "new: not in this file yet"
+            else:
+                where = "WARNING: not found in this file"
             lines.append(f"   - `{name}` ({where})")
         if planned.reason:
             lines.append(f"   - Why: {planned.reason}")
@@ -159,6 +184,9 @@ def format_plan(plan: Plan, chunks: list[Chunk]) -> str:
         lines += [f"{n}. {step}" for n, step in enumerate(plan.steps, 1)]
     if plan.hallucinations:
         lines.append("\n**Check by hand:** the LLM named things that don't exist: " + ", ".join(plan.hallucinations))
+    if plan.new_functions:
+        lines.append("\n**New functions:** the plan adds these (check they are meant to be new, not a wrong name): "
+                     + ", ".join(plan.new_functions))
     return "\n".join(lines)
 
 

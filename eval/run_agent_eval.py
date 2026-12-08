@@ -87,6 +87,7 @@ def main():
             "llm_first_function_right": bool(hits) and hits[0],
             "llm_any_function_right": any(hits),
             "hallucinations": plan.hallucinations,
+            "new_functions": plan.new_functions,
             "tool_calls": result.steps,
             "llm_calls": result.llm_calls,
             "summary": plan.summary,

@@ -2,6 +2,22 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-08: "Made up" vs "new" function names (Day 18)
+
+The Day 17 check counted every function name not in the file as made up, but a fix can *add* a function. Options: let the LLM mark new functions in its JSON (rejected for now: changes the prompt in the middle of the agent measurement); a rule on our side (chosen): a missing `Class.method` whose class is in the file, or a plain name in a file that exists, is reported as **new** ("new: not in this file yet", listed for the user to check); anything else (missing file, missing class) stays **made up**. Weakness: a wrong method name on a real class now reads as "new", since names alone can't tell the two apart.
+
+Re-scored the saved results with no LLM calls (files read at each base commit):
+
+| Saved run | Plans with made-up names (old check) | Made up (new check) | Plans with new functions |
+|---|---|---|---|
+| Agent, 71 dev issues | 3 | **0** | 3 |
+| One-shot, 3 per file (117) | 0 | 0 | 0 |
+| One-shot, 1 per file (117) | 1 | 0 | 1 |
+
+Checked against the real fixes: `sympy-12171` adds `_print_Derivative` and `sympy-17022` adds `_print_Identity`, as the agent said; `sympy-21055` adds `refine_arg` where the plans proposed `arg._eval_refine` (another fair design).
+
+Agent run continued: 10 more issues (81 of 117 now), then Gemini's daily quota ran out (36 issues failed on HTTP 429; they run next session). On the same 81: first file right agent 90.1% (73) vs one-shot 85.2% (69); first function right 75.0% (57 of 76) vs 59.2% (45); 4.1 calls per issue.
+
 ## 2026-12-08: Agent vs one-shot, first 71 dev issues (Day 17)
 
 Changes before the run, after the Day 16 smoke test: (1) the agent starts from the one-shot context (issue + search's top files, 3 chunks each) so it can answer at once; (2) each tool result ends with "[N tool steps left]"; (3) the prompt says test files are not indexed. Re-run on the same 5 issues: 3/5 right (v1: 4/5), ~7.8 calls per issue (v1: 9), and it still searched for test files 7 times on `django-11039`. The prompt alone did not cut cost, so (4) the step limit went from 8 to 4 (at most 5 calls per issue, 6 if the answer is invalid JSON and must be asked again). Options: a hard step limit (chosen: simple, caps cost for sure); blocking test-file searches inside the tools (rejected: guessing what a "test query" is, and fixes only one kind of wasted step); a token budget (rejected: more code for the same effect).

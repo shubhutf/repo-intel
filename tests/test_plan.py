@@ -62,7 +62,7 @@ def test_check_plan_flags_made_up_files_and_functions():
     data = {
         "summary": "None breaks filter",
         "files": [
-            {"path": "./app/query.py", "functions": ["QuerySet.filter", "exclude()", "QuerySet.magic"], "reason": "r"},
+            {"path": "./app/query.py", "functions": ["QuerySet.filter", "exclude()", "Ghost.run"], "reason": "r"},
             {"path": "app/does_not_exist.py", "functions": ["helper"], "reason": "r"},
         ],
         "steps": ["Change QuerySet.filter to skip None"],
@@ -71,10 +71,24 @@ def test_check_plan_flags_made_up_files_and_functions():
 
     real, fake = plan.files
     assert (real.path, real.exists) == ("app/query.py", True)  # "./" prefix removed
-    assert real.unknown_functions == ["QuerySet.magic"]  # "exclude()" matches QuerySet.exclude
+    assert real.unknown_functions == ["Ghost.run"]  # "exclude()" matches QuerySet.exclude; no class Ghost
     assert (fake.exists, fake.unknown_functions) == (False, ["helper"])
-    assert plan.hallucinations == ["app/does_not_exist.py", "app/query.py::QuerySet.magic", "app/does_not_exist.py::helper"]
+    assert plan.hallucinations == ["app/does_not_exist.py", "app/query.py::Ghost.run", "app/does_not_exist.py::helper"]
+    assert plan.new_functions == []
     assert plan.steps == ["Change QuerySet.filter to skip None"]
+
+
+def test_a_new_method_of_a_real_class_is_new_not_made_up():
+    data = {"summary": "s", "steps": [], "files": [
+        {"path": "app/query.py", "functions": ["QuerySet.magic"], "reason": "add it"},
+        {"path": "app/utils.py", "functions": ["new_helper()"], "reason": "add it"},
+    ]}
+    plan = check_plan(data, CHUNKS, context=[])
+
+    assert plan.hallucinations == []
+    assert plan.new_functions == ["app/query.py::QuerySet.magic", "app/utils.py::new_helper()"]
+    text = format_plan(plan, CHUNKS)
+    assert "`QuerySet.magic` (new: not in this file yet)" in text and "WARNING" not in text
 
 
 def test_generate_plan_end_to_end_with_a_fake_llm():
@@ -97,7 +111,7 @@ def test_format_plan_shows_line_numbers_and_warnings():
     data = {
         "summary": "None breaks filter",
         "files": [
-            {"path": "app/query.py", "functions": ["filter", "QuerySet.magic"], "reason": "it reads None"},
+            {"path": "app/query.py", "functions": ["filter", "Ghost.run"], "reason": "it reads None"},
             {"path": "app/nope.py", "functions": [], "reason": ""},
         ],
         "steps": ["Skip None in QuerySet.filter"],
@@ -105,7 +119,7 @@ def test_format_plan_shows_line_numbers_and_warnings():
     text = format_plan(check_plan(data, CHUNKS, context=[]), CHUNKS)
     assert "1. **app/query.py**" in text
     assert "`filter` (lines 1-2)" in text
-    assert "`QuerySet.magic` (WARNING: not found in this file)" in text
+    assert "`Ghost.run` (WARNING: not found in this file)" in text
     assert "2. **app/nope.py**  (WARNING: no such file)" in text
     assert "1. Skip None in QuerySet.filter" in text
     assert "Check by hand" in text
