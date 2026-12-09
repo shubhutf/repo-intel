@@ -2,6 +2,23 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-09: Agent vs one-shot, all 117 dev issues (Day 18)
+
+The last 36 dev issues ran after the quota reset (5 hit a rate limit, HTTP 429, and were simply re-run; none were skipped). The 81 earlier records were re-labelled with the Day 18 "new vs made up" check (no LLM calls; only `hallucinations`/`new_functions` changed). Same 117 issues for both methods:
+
+| Same 117 dev issues | First file right | First function right (112 fixes edit an existing function) | LLM calls per issue | Median time |
+|---|---|---|---|---|
+| Search alone (top result) | 59.0% (69) | - | 0 | - |
+| One-shot plan (3 chunks per file) | 82.1% (96) | 58.0% (65) | 1 | - |
+| **Agent (4 tool steps)** | **84.6% (99)** | **68.8% (77)** | **4.2** (490 total) | 18.8 s |
+
+- **Is it luck?** Only issues where the two methods disagree tell them apart. A paired exact test (McNemar / sign test on those issues): file pick won 6, lost 3 → p = 0.51 (**could be luck**); function pick won 15, lost 3 → p = 0.0075 (**very unlikely to be luck**).
+- The 81-issue preview overstated the file gain (90.1% vs 85.2%): on the last 36 issues the agent got 26 and one-shot 27. Lesson: don't report a partial run as a result.
+- Per repo (first file right, agent / one-shot): django 39/36 of 46, matplotlib 10/9 of 12, sphinx 7/8 of 8, sympy 22/22 of 28, all others equal.
+- File losses: `django-12113`, `sphinx-8435`, `sympy-18698`. Gold file seen by the agent: 113/117. Calls: 12 issues answered at once, 76 used the whole budget.
+- Made-up names: agent 0, one-shot 0. Plans with new functions: agent 4.
+- Verdict: the agent's real gain is **which function to change**, at ~4× the LLM calls and ~19 s per issue. Dev split only (used for tuning); the held-out test split comes next.
+
 ## 2026-12-08: "Made up" vs "new" function names (Day 18)
 
 The Day 17 check counted every function name not in the file as made up, but a fix can *add* a function. Options: let the LLM mark new functions in its JSON (rejected for now: changes the prompt in the middle of the agent measurement); a rule on our side (chosen): a missing `Class.method` whose class is in the file, or a plain name in a file that exists, is reported as **new** ("new: not in this file yet", listed for the user to check); anything else (missing file, missing class) stays **made up**. Weakness: a wrong method name on a real class now reads as "new", since names alone can't tell the two apart.

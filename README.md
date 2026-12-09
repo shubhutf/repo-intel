@@ -50,14 +50,14 @@ The current row is measured through the same code the `repo-intel search` comman
 
 Ceiling (the right file / function was among the code shown): 89.7% / 67.0%.
 
-**Agent vs one-shot plan** (in progress: 81 of the 117 dev issues so far, same issues for both; the rest run when the free daily LLM quota resets). The agent starts from the same search results, then may use up to 4 tool steps.
+**Agent vs one-shot plan** (all 117 dev issues, same issues for both). The agent starts from the same search results, then may use up to 4 tool steps.
 
-| Method (same 81 issues) | First file right | First function right (76 issues) | LLM calls per issue |
+| Method (117 issues) | First file right | First function right (112 issues) | LLM calls per issue |
 |---|---|---|---|
-| One-shot plan | 85.2% | 59.2% | 1 |
-| **Agent** | **90.1%** | **75.0%** | 4.1 |
+| One-shot plan | 82.1% | 58.0% | 1 |
+| **Agent** | **84.6%** | **68.8%** | 4.2 |
 
-The gain is mostly in the function: the agent opens the file around a candidate and picks the right method. Not final until all 117 are done; details and the step-limit experiments in `EXPERIMENTS.md`.
+The real gain is the function: the agent opens the file around a candidate and picks the right method (15 issues won, 3 lost; paired exact test p = 0.008). The file gain (6 won, 3 lost, p = 0.5) could be luck. Details and the step-limit experiments in `EXPERIMENTS.md`.
 
 ## Status
 
@@ -68,7 +68,7 @@ Done:
 - **MCP server** (`search_code`, `plan_for_issue`) that keeps the model loaded between calls and indexes big repos in the background.
 - **Agent** loop with 4 tools, measured against one-shot (above).
 
-Next: finish the agent measurement on all 117 dev issues, decide whether `plan_for_issue` should use it, then report the held-out test split (183 issues, not touched yet) and test on repos outside SWE-bench.
+Next: make the agent usable from the CLI and `plan_for_issue`, then report the held-out test split (183 issues, not touched yet) and test on repos outside SWE-bench.
 
 Limits: Python only; all numbers so far are on the dev split, which was used for tuning.
 
