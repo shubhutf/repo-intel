@@ -25,9 +25,11 @@ RETRIEVAL = {  # result file stem (without _<split>) -> label
     "bm25file-all": "Whole-file BM25, all .py files (SWE-bench paper style)",
     "bm25file-notests": "Whole-file BM25, test files skipped",
     "dense": "Dense only (baseline)",
+    "dense@bge-small-repo-intel": "Dense only, fine-tuned bge-small",
     "bm25": "BM25 only",
     "hybrid": "Hybrid (BM25 + dense)",
     "hybrid+bm25win+noex": "Hybrid + BM25 windows + skip examples (production)",
+    "hybrid+bm25win+noex@bge-small-repo-intel": "Production, fine-tuned bge-small",
 }
 PLANS = {
     "plans_gemini-3.5-flash-lite": "One-shot plan, 1 chunk per file",
@@ -39,6 +41,8 @@ PAIRS = [  # (new, old): is new better than old, on the same issues?
     ("hybrid+bm25win+noex", "bm25file-notests"),
     ("hybrid+bm25win+noex", "dense"),
     ("hybrid+bm25win+noex", "bm25"),
+    ("dense@bge-small-repo-intel", "dense"),
+    ("hybrid+bm25win+noex@bge-small-repo-intel", "hybrid+bm25win+noex"),
     ("agent_gemini-3.5-flash-lite", "plans_gemini-3.5-flash-lite_3perfile"),
 ]
 

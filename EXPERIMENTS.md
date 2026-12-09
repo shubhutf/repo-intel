@@ -2,6 +2,27 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-10: Fine-tuned retriever (bge-small on SWE-bench train): negative result for production
+
+Question: does teaching the embedding model what "issue -> the function its fix changed" looks like beat the off-the-shelf bge-small?
+
+Data (`eval/build_train_pairs.py`): SWE-bench's *train* split, 35 repos, none of them one of the 12 eval repos (the script refuses to run otherwise), at most 150 issues per repo. 3,735 issues, 24,429 gold functions, chunked exactly like the index, up to 7 same-file hard negatives each.
+
+Training (`train/finetune_retriever.py`): MultipleNegativesRankingLoss (in-batch + same-file hard negatives), at most 3 positives per issue, 1 epoch, batch 32, lr 2e-5, 512 tokens, 5% of issues held out. Free Colab T4, 226 steps in 4.5 min (Kaggle's free GPU queue never started the job in over an hour, so it moved to Colab). Held-out loss 1.785 -> 0.829.
+
+Options considered: fine-tune the embedder (chosen: cheapest, the model is small and the whole pipeline keeps working unchanged); fine-tune a cross-encoder reranker (rejected: off-the-shelf rerankers already lost on Day 8, and it would add a second slow model); a bigger base model (rejected: ~27x slower on this CPU, Day 3).
+
+| Dev, 117 issues | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|---|---|---|
+| Dense only, bge-small | 55.6% | 74.4% | 82.9% | 85.5% | 22.2% | 34.0% | 42.9% | 55.7% |
+| Dense only, fine-tuned | 55.6% | **82.1%** | 82.9% | 88.0% | 22.6% | 39.1% | 45.6% | 56.5% |
+| Production, bge-small | 59.0% | 82.1% | 85.5% | 89.7% | 23.4% | 42.9% | 50.3% | 62.6% |
+| Production, fine-tuned | 60.7% | 81.2% | 85.5% | 90.6% | 24.9% | 45.2% | 51.6% | 61.9% |
+
+Paired: dense alone, file R@3 **+7.7 [+1.7, +13.7]**, won 11 / lost 2, p = 0.02 (the only interval above zero out of 8 metrics; others noise). Inside production (hybrid + BM25 windows + skip examples) every difference is noise: R@1 +1.7 [-3.4, +6.8] (6/4), R@3 -0.9 [-5.1, +3.4] (3/4), function R@3 +2.3 [-3.3, +8.1].
+
+Reading: fine-tuning makes the dense side better at the same thing BM25 already supplies (getting the right file onto the shortlist), so once the two are fused the gain disappears. Decision: **keep the off-the-shelf bge-small as the default**; the held-out test split was not run (no dev win to confirm), and `--model` stays available for experiments. Cost of trying: ~1 day, ₹0. What might work instead: training on the hybrid pipeline's own misses (hard negatives = BM25's wrong top hits), or more epochs/data; not pursued.
+
 ## 2026-12-09: Held-out test split, one-shot plan (Day 19)
 
 Same settings as dev (Gemini 3.5 Flash Lite, 3 chunks per file), 183 issues, run once; Gemini 503s were retried, none failed.
