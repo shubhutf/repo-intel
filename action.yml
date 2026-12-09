@@ -1,0 +1,61 @@
+# repo-intel issue triage: when an issue is opened, comment the files most likely to need a change.
+# Search only (keyword + meaning, on the CPU), no LLM and no API key. Usage: see README, "GitHub issue bot".
+name: repo-intel issue triage
+description: Comment the files most likely to need a change on each new issue (no LLM, no API key).
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  github-token:
+    description: Token used to post the comment (needs issues write permission).
+    default: ${{ github.token }}
+  files:
+    description: How many files to list.
+    default: "5"
+  package:
+    description: What to pip install (a version from PyPI, or a git URL).
+    default: git+https://github.com/shubhutf/repo-intel@main
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+
+    # Embeddings are cached by content: after the first run only changed functions are embedded again.
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/repo-intel
+          ~/.cache/huggingface
+        key: repo-intel-${{ github.repository }}-${{ github.sha }}
+        restore-keys: repo-intel-${{ github.repository }}-
+
+    - name: Install repo-intel (CPU-only PyTorch, much smaller than the default CUDA build)
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+      run: pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu "$PACKAGE"
+
+    # The issue text is untrusted (anyone can open an issue), so it reaches the shell only through
+    # environment variables, never pasted into the script with ${{ }} (that allows script injection).
+    - name: Find likely files
+      shell: bash
+      env:
+        ISSUE_TITLE: ${{ github.event.issue.title }}
+        ISSUE_BODY: ${{ github.event.issue.body }}
+        FILES: ${{ inputs.files }}
+      run: |
+        printf '%s\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY" > "$RUNNER_TEMP/issue.txt"
+        repo-intel triage . "$RUNNER_TEMP/issue.txt" -k "$FILES" \
+          --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA" > "$RUNNER_TEMP/comment.md"
+        cat "$RUNNER_TEMP/comment.md"
+
+    - name: Comment on the issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+      run: gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"

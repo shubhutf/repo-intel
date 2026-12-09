@@ -24,9 +24,16 @@ from pathlib import Path
 import numpy as np
 
 from repo_intel.bm25 import BM25, tokenize
-from repo_intel.chunker import (Chunk, chunk_file, is_example_file, is_test_file, named_in, python_files,
-                                split_into_windows)
-from repo_intel.embedder import Embedder, chunk_text
+from repo_intel.chunker import (
+    Chunk,
+    chunk_file,
+    is_example_file,
+    is_test_file,
+    named_in,
+    python_files,
+    split_into_windows,
+)
+from repo_intel.embedder import Embedder, cache_root, chunk_text
 from repo_intel.search import reciprocal_rank_fusion
 
 logger = logging.getLogger(__name__)
@@ -34,7 +41,6 @@ logger = logging.getLogger(__name__)
 METHODS = ("dense", "bm25", "hybrid")
 
 
-INDEX_DIR = Path("data/cache/index")
 # Bump whenever chunking or the test-file rule changes: indexes saved by older code are then ignored.
 INDEX_VERSION = 2  # 2: @overload stubs skipped (Day 15)
 
@@ -47,7 +53,7 @@ class IndexStats:
     removed: int = 0  # in the saved index but gone from the repo
 
 
-def index_repo(root: str | Path, index_dir: Path = INDEX_DIR) -> list[Chunk]:
+def index_repo(root: str | Path, index_dir: Path | None = None) -> list[Chunk]:
     """Every source chunk under `root`, without test files (they are decoys for "where is the fix").
     Only files that changed since the last run are parsed again (see update_index)."""
     chunks, stats = update_index(root, index_dir)
@@ -56,7 +62,7 @@ def index_repo(root: str | Path, index_dir: Path = INDEX_DIR) -> list[Chunk]:
     return chunks
 
 
-def update_index(root: str | Path, index_dir: Path = INDEX_DIR) -> tuple[list[Chunk], IndexStats]:
+def update_index(root: str | Path, index_dir: Path | None = None) -> tuple[list[Chunk], IndexStats]:
     """Incremental indexing. The saved index maps each file to (fingerprint of its bytes, its chunks).
     A file whose fingerprint matches is reused as is; new or edited files are parsed again; files
     no longer in the repo simply aren't carried over. Reading and hashing every file is fast
@@ -65,7 +71,7 @@ def update_index(root: str | Path, index_dir: Path = INDEX_DIR) -> tuple[list[Ch
     Content fingerprints, not git or timestamps: they also see uncommitted edits (you search while
     you code), and switching branches back and forth reuses everything that ends up identical."""
     root = Path(root)
-    index_file = Path(index_dir) / _index_name(root)
+    index_file = Path(index_dir or cache_root() / "index") / _index_name(root)
     saved = _load_index(index_file)
 
     files: dict[str, tuple[str, list[Chunk]]] = {}

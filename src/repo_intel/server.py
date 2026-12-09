@@ -7,7 +7,8 @@ like the CLI and the eval do: no search logic lives in this file.
 
 Tools (the docstrings below are what the assistant reads to decide when to call them):
   search_code(repo_path, query)     -> ranked files and functions, with line numbers (no LLM)
-  plan_for_issue(repo_path, issue)  -> files, functions, reasons and steps (uses the LLM in .env)
+  plan_for_issue(repo_path, issue)  -> files, functions, reasons and steps (uses the LLM in .env);
+                                       agent=True lets the LLM explore with tools first (agent.py)
 
 The assistant starts it and talks to it over stdin/stdout, so nothing may be print()ed here:
 stdout carries the protocol messages. Our logs go to stderr.
@@ -23,7 +24,8 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from repo_intel.engine import INDEX_DIR, Searcher, index_repo
+from repo_intel.agent import AgentTools, FolderFiles, format_steps, run_agent
+from repo_intel.engine import Searcher, index_repo
 from repo_intel.issues import IssueError, read_issue
 from repo_intel.llm import LLMClient, LLMError, load_config
 from repo_intel.plan import format_plan, generate_plan
@@ -66,7 +68,7 @@ class RepoIntel:
     The SDK runs each tool call in its own thread. A lock lets one search run at a time: the
     embedding cache and the token cache are plain dicts, not built for two writers at once."""
 
-    def __init__(self, embedder=None, llm_client: LLMClient | None = None, index_dir: Path = INDEX_DIR,
+    def __init__(self, embedder=None, llm_client: LLMClient | None = None, index_dir: Path | None = None,
                  inline_embed_limit: int = INLINE_EMBED_LIMIT):
         self._embedder = embedder  # tests pass a fake; None = the real model, loaded on first use
         self._searcher: Searcher | None = None
@@ -80,14 +82,14 @@ class RepoIntel:
         """Import PyTorch and load the model now (~20 s), so the first real call doesn't pay for it."""
         start = time.perf_counter()
         with self._lock:
-            self._get_searcher().embedder.model
+            _ = self._get_searcher().embedder.model  # the property loads the model
         logger.info("model loaded in %.1fs", time.perf_counter() - start)
 
     def search_code(self, repo_path: str, query: str, k: int = 10) -> str:
-        chunks, searched, scores = self._search(repo_path, query)
+        _, searched, scores = self._search(repo_path, query)
         return format_results(searched, scores, k)
 
-    def plan_for_issue(self, repo_path: str, issue: str) -> str:
+    def plan_for_issue(self, repo_path: str, issue: str, agent: bool = False) -> str:
         try:  # cheap checks first, like the CLI: a bad link fails in a second, not after indexing
             issue_text = read_issue(issue)
             client = self._get_llm_client()
@@ -95,6 +97,10 @@ class RepoIntel:
             raise ToolError(str(error)) from error
         chunks, searched, scores = self._search(repo_path, issue_text)
         try:  # outside the lock: the LLM call is slow but touches none of the shared caches
+            if agent:  # its searches take the lock one at a time (LockedSearcher), its LLM calls don't
+                tools = AgentTools(FolderFiles(repo_path), chunks, LockedSearcher(self._get_searcher(), self._lock))
+                result = run_agent(client, issue_text, tools)
+                return format_plan(result.plan, chunks) + "\n\n" + format_steps(result)
             plan = generate_plan(client, issue_text, searched, scores)
         except LLMError as error:
             raise ToolError(f"The LLM call failed: {error}") from error
@@ -168,6 +174,18 @@ class RepoIntel:
         return self._llm_client
 
 
+class LockedSearcher:
+    """The shared Searcher for the agent: each search holds the lock, the slow LLM calls between
+    them don't, so other tool calls still get a turn while an agent is thinking."""
+
+    def __init__(self, searcher: Searcher, lock: threading.Lock):
+        self.searcher, self.lock = searcher, lock
+
+    def search(self, chunks, query):
+        with self.lock:
+            return self.searcher.search(chunks, query)
+
+
 state = RepoIntel()
 server = MCPServer(
     "repo-intel",
@@ -190,15 +208,18 @@ def search_code(repo_path: str, query: str, k: int = 10) -> str:
 
 
 @server.tool(structured_output=False)
-def plan_for_issue(repo_path: str, issue: str) -> str:
+def plan_for_issue(repo_path: str, issue: str, agent: bool = False) -> str:
     """Write an implementation plan for a GitHub issue in a local Python repository: which files and
     functions to change, why, and the steps. Searches the repo, then asks an LLM using the best
     matching code. Every file and function the LLM names is checked against the repo; names that
     don't exist are marked WARNING. Takes 10-30 s.
 
     repo_path: absolute path of a local clone of the repository the issue is about.
-    issue: a GitHub issue URL (https://github.com/owner/repo/issues/123) or the issue text itself."""
-    return state.plan_for_issue(repo_path, issue)
+    issue: a GitHub issue URL (https://github.com/owner/repo/issues/123) or the issue text itself.
+    agent: if true, the LLM first explores the repo with tools (search, read files, find references,
+    list folders; up to 4 steps) and the plan lists the steps it took. On a 117-issue benchmark it
+    named the right function more often (69% vs 58%), at ~4x the LLM calls; takes ~20-60 s."""
+    return state.plan_for_issue(repo_path, issue, agent)
 
 
 def main() -> None:

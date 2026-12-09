@@ -15,15 +15,16 @@ import json
 import logging
 
 from fetch_repos import repo_dir
+from run_eval import RESULTS_DIR, instances_by_repo
+from run_plan_eval import _is, spread
+from snapshot_chunks import load_snapshot
+
 from repo_intel.agent import AgentTools, GitFiles, run_agent
 from repo_intel.embedder import Embedder
 from repo_intel.engine import Searcher
 from repo_intel.evaluation import gold_chunks
 from repo_intel.llm import LLMClient, LLMError, load_config
 from repo_intel.search import rank_chunks, rank_files
-from run_eval import RESULTS_DIR, instances_by_repo
-from run_plan_eval import _is, spread
-from snapshot_chunks import load_snapshot
 
 
 def main():

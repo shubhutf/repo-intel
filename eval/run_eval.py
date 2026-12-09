@@ -29,13 +29,13 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-
 from fetch_repos import SPLIT_FILE
+from snapshot_chunks import load_snapshot
+
 from repo_intel.embedder import Embedder
 from repo_intel.engine import Searcher
 from repo_intel.evaluation import gold_chunks, load_swebench
 from repo_intel.rerank import Reranker, rerank
-from snapshot_chunks import load_snapshot
 
 KS = (1, 3, 5, 10)
 METHODS = ("dense", "bm25", "hybrid", "rerank")
@@ -95,11 +95,12 @@ def score_instance(instance, chunks, scores: np.ndarray) -> dict:
 
 
 def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None = None, bm25_windows: bool = True,
-             skip_examples: bool = True):
+             skip_examples: bool = True, model: str | None = None):
     done = set()
     if results_file.exists():
         done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
-    embedder = Embedder() if method in ("dense", "hybrid", "rerank") else None
+    uses_dense = method in ("dense", "hybrid", "rerank")
+    embedder = (Embedder(model_name=model) if model else Embedder()) if uses_dense else None
 
     for repo, instances in groups:
         snapshot = load_snapshot(repo)
@@ -157,6 +158,7 @@ def main():
                         help="search examples/tutorials/docs too, even when the issue doesn't name them")
     parser.add_argument("--summary-only", action="store_true", help="just print the tables from saved results")
     parser.add_argument("--repos", nargs="*", help="only these repos, e.g. psf/requests")
+    parser.add_argument("--model", help="another embedding model (e.g. a fine-tuned one: data/models/<name>)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="    %(message)s")
     logging.getLogger("repo_intel").setLevel(logging.INFO)
@@ -167,13 +169,15 @@ def main():
     uses_bm25 = args.method != "dense"
     name = ((f"rerank-{args.reranker}" if args.reranker else args.method)
             + ("+bm25win" if args.bm25_windows and uses_bm25 else "") + ("+noex" if args.skip_examples else ""))
+    if args.model:  # e.g. dense@bge-small-repo-intel_dev.jsonl
+        name += "@" + Path(args.model).name
     results_file = RESULTS_DIR / f"{name}_{args.split}.jsonl"
     reranker = Reranker(RERANKERS[args.reranker]) if args.reranker else None
     if not args.summary_only:
         groups = instances_by_repo(args.parquet, args.split)
         if args.repos:
             groups = [(repo, instances) for repo, instances in groups if repo in args.repos]
-        evaluate(groups, args.method, results_file, reranker, args.bm25_windows, args.skip_examples)
+        evaluate(groups, args.method, results_file, reranker, args.bm25_windows, args.skip_examples, args.model)
     summarize(results_file)
 
 

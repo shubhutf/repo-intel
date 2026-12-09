@@ -19,10 +19,22 @@ from repo_intel.chunker import Chunk
 # against on the eval set; see EXPERIMENTS.md.
 DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_MAX_TOKENS = 512
-DEFAULT_CACHE_DIR = Path("data/cache")
 SAVE_EVERY = 2048  # new vectors between cache saves (~2 min of embedding on a laptop CPU)
 
 logger = logging.getLogger(__name__)
+
+
+def cache_root() -> Path:
+    """Where embeddings and indexes are saved, decided when they are first needed:
+    1. $REPO_INTEL_CACHE, if set;
+    2. data/cache in the current folder, if it exists (a checkout of this repo: the eval's caches);
+    3. otherwise ~/.cache/repo-intel, so a pip-installed tool doesn't create folders wherever it runs.
+    """
+    if os.environ.get("REPO_INTEL_CACHE"):
+        return Path(os.environ["REPO_INTEL_CACHE"]).expanduser()
+    if Path("data/cache").is_dir():
+        return Path("data/cache")
+    return Path.home() / ".cache" / "repo-intel"
 
 
 def chunk_text(chunk: Chunk) -> str:
@@ -57,14 +69,14 @@ class Embedder:
         self,
         model_name: str = DEFAULT_MODEL,
         max_tokens: int = DEFAULT_MAX_TOKENS,
-        cache_dir: Path = DEFAULT_CACHE_DIR,
+        cache_dir: Path | None = None,  # None: cache_root() (see below)
         model=None,  # tests pass a fake model here, so they don't download anything
     ):
         self.model_name = model_name
         self.max_tokens = max_tokens
         self._model = model
         cache_file = model_name.replace("/", "__") + f"__{max_tokens}.npz"
-        self.cache = EmbeddingCache(Path(cache_dir) / cache_file)
+        self.cache = EmbeddingCache(Path(cache_dir or cache_root()) / cache_file)
 
     @property
     def model(self):

@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import numpy as np
 
 from repo_intel.chunker import Chunk
-from repo_intel.embedder import Embedder
+from repo_intel.embedder import Embedder, cache_root
 
 
 class FakeModel:
@@ -68,3 +70,14 @@ def test_duplicate_chunks_are_embedded_once(tmp_path):
     vectors = embedder.embed_chunks([make_chunk("a", "def a(): pass"), make_chunk("a", "def a(): pass")])
     assert len(model.calls[0]) == 1
     assert vectors.shape[0] == 2
+
+
+def test_cache_root_env_then_checkout_then_home(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("REPO_INTEL_CACHE", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    assert cache_root() == tmp_path / "home" / ".cache" / "repo-intel"  # pip install: no folders in the cwd
+    (tmp_path / "data" / "cache").mkdir(parents=True)
+    assert cache_root() == Path("data/cache")  # a checkout keeps its existing caches
+    monkeypatch.setenv("REPO_INTEL_CACHE", str(tmp_path / "mine"))
+    assert cache_root() == tmp_path / "mine"  # the user's choice wins

@@ -134,7 +134,7 @@ class GitFiles:
         return sorted(entries)
 
     def _git(self, *args):
-        return subprocess.run(["git", "-C", self.repo_dir, *args], capture_output=True, timeout=60)
+        return subprocess.run(["git", "-C", self.repo_dir, *args], capture_output=True, timeout=60, check=False)
 
 
 class AgentTools:
@@ -205,6 +205,13 @@ class AgentResult:
     llm_calls: int = 0
     seen_files: set[str] = field(default_factory=set)
     seconds: float = 0.0
+
+
+def format_steps(result: AgentResult) -> str:
+    """What the agent did, shown under its plan, so the user can see how it got there."""
+    lines = [f"**Agent:** {len(result.steps)} tool steps, {result.llm_calls} LLM calls, {result.seconds:.0f} s"]
+    lines += [f"{n}. `{step}`" for n, step in enumerate(result.steps, 1)]
+    return "\n".join(lines)
 
 
 def run_agent(client: LLMClient, issue: str, tools: AgentTools, max_steps: int = MAX_STEPS) -> AgentResult:

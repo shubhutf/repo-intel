@@ -1,7 +1,15 @@
 import pytest
 
 from repo_intel.chunker import chunk_source
-from repo_intel.evaluation import changed_positions, gold_chunks, parse_changed_files, recall_at_k, split_of
+from repo_intel.evaluation import (
+    bootstrap_ci,
+    changed_positions,
+    gold_chunks,
+    mcnemar_exact,
+    parse_changed_files,
+    recall_at_k,
+    split_of,
+)
 
 PATCH = """\
 diff --git a/src/app/views.py b/src/app/views.py
@@ -105,3 +113,27 @@ def test_top_level_constant_edit_credits_the_module_chunk():
 def test_new_function_between_existing_ones_credits_nothing():
     hunk = "@@ -6,2 +6,5 @@\n     return open(path)\n+\n+def save(path):\n+    pass\n \n"
     assert gold_names(hunk) == []
+
+
+def test_bootstrap_ci_brackets_the_mean_and_is_repeatable():
+    values = [1.0] * 80 + [0.0] * 20
+    mean, low, high = bootstrap_ci(values)
+    assert mean == 0.8
+    assert 0.70 < low < 0.8 < high < 0.90  # about +-8 points for 100 yes/no results
+    assert bootstrap_ci(values) == (mean, low, high)  # fixed seed: same numbers every run
+
+
+def test_bootstrap_ci_of_a_paired_difference():
+    new = [1.0] * 10 + [1.0] * 5 + [0.0] * 85
+    old = [1.0] * 10 + [0.0] * 5 + [0.0] * 85  # same issues: new wins 5, never loses
+    mean, low, high = bootstrap_ci(new, old)
+    assert mean == pytest.approx(0.05)
+    assert 0 <= low < 0.05 < high  # never below 0: the new method never did worse on any issue
+
+
+def test_mcnemar_exact():
+    assert mcnemar_exact(0, 0) == 1.0
+    assert mcnemar_exact(3, 3) == 1.0
+    assert mcnemar_exact(6, 3) == pytest.approx(0.5078125)  # the agent's file picks (Day 18)
+    assert mcnemar_exact(15, 3) == pytest.approx(0.0075378, abs=1e-6)  # its function picks
+    assert mcnemar_exact(3, 15) == mcnemar_exact(15, 3)  # two-sided

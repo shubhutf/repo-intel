@@ -15,14 +15,15 @@ import argparse
 import json
 import time
 
+from run_eval import RESULTS_DIR, instances_by_repo
+from snapshot_chunks import load_snapshot
+
 from repo_intel.embedder import Embedder
 from repo_intel.engine import Searcher
 from repo_intel.evaluation import gold_chunks
 from repo_intel.llm import LLMClient, LLMError, load_config
 from repo_intel.plan import CHUNKS_PER_FILE, generate_plan, name_matches
 from repo_intel.search import rank_chunks, rank_files
-from run_eval import RESULTS_DIR, instances_by_repo
-from snapshot_chunks import load_snapshot
 
 
 def spread(items: list, limit: int | None) -> list:

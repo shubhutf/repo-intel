@@ -136,3 +136,35 @@ def recall_at_k(ranked_files: list[str], gold_files: list[str], k: int) -> float
         raise ValueError("recall is undefined without gold files")
     top_k = set(ranked_files[:k])
     return sum(f in top_k for f in gold_files) / len(gold_files)
+
+
+def bootstrap_ci(values: list[float], other: list[float] | None = None, n: int = 10_000,
+                 seed: int = 0) -> tuple[float, float, float]:
+    """Mean of per-issue scores with a 95% bootstrap interval: (mean, low, high).
+
+    Draw the issues again with replacement, n times, and take the mean of each draw; the middle
+    95% of those means is how much the result could move on another set of similar issues.
+    With `other` (the same issues scored by a second method) it is the paired difference
+    values - other: both methods are resampled on the same issues, so issue difficulty cancels.
+    """
+    import numpy as np
+
+    scores = np.asarray(values, dtype=float)
+    if other is not None:
+        scores = scores - np.asarray(other, dtype=float)
+    picks = np.random.default_rng(seed).integers(0, len(scores), size=(n, len(scores)))
+    means = scores[picks].mean(axis=1)
+    return float(scores.mean()), float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
+def mcnemar_exact(wins: int, losses: int) -> float:
+    """Two-sided p-value that a method is no better than another, from paired right/wrong results.
+
+    Only issues where the two disagree count: `wins` (only the new method right) and `losses`
+    (only the old one right). If neither is better, each disagreement is a coin flip, so this is
+    the chance of a split at least this uneven from fair coins (exact binomial test).
+    """
+    n, k = wins + losses, min(wins, losses)
+    if n == 0:
+        return 1.0
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2**n)

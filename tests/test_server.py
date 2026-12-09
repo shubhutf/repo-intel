@@ -82,6 +82,31 @@ def test_plan_for_issue_returns_the_checked_plan(tmp_path, repo):
     assert "1. Fix save_file." in result
 
 
+def test_plan_for_issue_with_agent_explores_then_shows_its_steps(tmp_path, repo):
+    replies = [
+        {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {
+            "name": "read_file", "arguments": json.dumps({"path": "pkg/storage.py", "start": 1, "end": 2})}}]},
+        {"role": "assistant", "content": json.dumps({
+            "summary": "Saving fails.",
+            "files": [{"path": "pkg/storage.py", "functions": ["save_file"], "reason": "it writes the file"}],
+            "steps": ["Fix save_file."]})},
+    ]
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": replies[len(seen) - 1]}]})
+
+    llm = LLMClient(LLMConfig("https://llm.example/", "fake-model", "k"), transport=httpx.MockTransport(handler))
+    state = make_state(tmp_path, llm)
+    result = state.plan_for_issue(str(repo), "save_file crashes when saving", agent=True)
+    assert "`save_file` (lines 1-2)" in result  # the same checked plan as one-shot
+    assert "**Agent:** 1 tool steps, 2 LLM calls" in result
+    assert '1. `read_file({"path": "pkg/storage.py", "start": 1, "end": 2}) -> 1: def save_file(path):`' in result
+    assert "tools" in seen[0]  # the agent sends its tool list; one-shot doesn't
+    assert not state._lock.locked()  # the lock is free again after the agent's searches
+
+
 def test_missing_llm_settings_are_a_clear_error(tmp_path, repo, monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
@@ -144,6 +169,7 @@ def test_the_assistant_sees_both_tools_with_their_descriptions():
     assert set(tools) == {"search_code", "plan_for_issue"}
     assert "line numbers" in tools["search_code"].description
     assert set(tools["plan_for_issue"].input_schema["required"]) == {"repo_path", "issue"}
+    assert "agent" in tools["plan_for_issue"].input_schema["properties"]  # optional, off by default
 
 
 def test_a_tool_call_through_the_mcp_layer(tmp_path, repo, monkeypatch):

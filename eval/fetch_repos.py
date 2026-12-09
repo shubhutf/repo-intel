@@ -47,7 +47,7 @@ def git(*args: str, cwd: Path | None = None) -> str:
         "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", *args,
     ]
     try:
-        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=STEP_TIMEOUT)
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=STEP_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"git {' '.join(args)} timed out after {STEP_TIMEOUT}s")
     if result.returncode != 0:

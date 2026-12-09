@@ -77,6 +77,26 @@ def format_results(chunks: list[Chunk], scores: np.ndarray, k: int = 10) -> str:
     return "\n".join(lines)
 
 
+def format_triage(chunks: list[Chunk], scores: np.ndarray, k: int = 5, link: str | None = None) -> str:
+    """Search results as a Markdown comment for a new GitHub issue (the triage bot).
+
+    `link`: "https://github.com/<owner>/<repo>/blob/<commit>", to turn each file into a link to
+    the best-matching lines at the commit that was searched (so links don't drift as code changes).
+    """
+    lines = [("**Likely places to look** (found by [repo-intel](https://github.com/shubhutf/repo-intel), "
+             "keyword + meaning search over this repo's functions, no LLM):"), ""]
+    for rank, hit in enumerate(rank_files(chunks, scores, k), 1):
+        c = hit.best_chunk
+        where = f"`{hit.file_path}`"
+        if link:
+            where = f"[{where}]({link}/{hit.file_path}#L{c.start_line}-L{c.end_line})"
+        what = "top-level code" if c.kind == "module" else f"`{c.name}`"  # a module chunk's name is the path
+        lines.append(f"{rank}. {where}: best match {what} (lines {c.start_line}-{c.end_line})")
+    lines += ["", ("<sub>A starting point, not an answer: on held-out SWE-bench Lite issues the right file "
+              "was in the top 3 for 77% of issues. Test files are not searched.</sub>")]
+    return "\n".join(lines)
+
+
 def ranks(scores: np.ndarray) -> np.ndarray:
     """Rank of each item, 1 = highest score. Ties share the best rank: rank = 1 + how many
     items score strictly higher. (BM25 gives thousands of chunks exactly 0; their order

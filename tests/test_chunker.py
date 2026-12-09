@@ -1,6 +1,14 @@
 import textwrap
 
-from repo_intel.chunker import Chunk, chunk_repo, chunk_source, is_example_file, is_test_file, named_in, split_into_windows
+from repo_intel.chunker import (
+    Chunk,
+    chunk_repo,
+    chunk_source,
+    is_example_file,
+    is_test_file,
+    named_in,
+    split_into_windows,
+)
 
 SAMPLE = textwrap.dedent('''\
     """Sample module."""

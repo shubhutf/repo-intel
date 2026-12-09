@@ -1,5 +1,9 @@
 # Repo Intel
 
+[![CI](https://github.com/shubhutf/repo-intel/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhutf/repo-intel/actions/workflows/ci.yml)
+![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 Given a GitHub issue, find **where** in an unfamiliar codebase the change needs to go: which files, which functions, why, and a step-by-step implementation plan.
 
 ## The problem
@@ -17,14 +21,14 @@ flowchart LR
     S --> P["LLM plan<br/>files, functions, why, steps"]
     P --> V["Check<br/>every name exists in the repo"]
     V --> O["CLI / MCP server"]
-    S -.-> A["Agent (experimental)<br/>search, read, references, list"]
+    S -.-> A["Agent (opt-in: --agent)<br/>search, read, references, list"]
     A -.-> V
 ```
 
 1. **Retrieval (RAG):** split the repo into one chunk per function/class with Python's `ast`, embed the chunks on the CPU (cached, so unchanged code is never embedded twice), and search them against the issue text with dense + BM25 keyword search, fused by rank.
 2. **Plan generation:** give the issue and the best code to an LLM and get a structured plan back; every file and function it names is checked against the repo, so made-up names are caught.
 3. **MCP server:** the engine as tools (`search_code`, `plan_for_issue`) for Claude Code, Cursor and other assistants (see below).
-4. **Agent (experimental, eval only so far):** instead of one LLM call, the model can use tools (`search_code`, `read_file`, `find_references`, `list_directory`) for up to 4 steps to follow the code before answering.
+4. **Agent (opt-in, `--agent` / `agent=true`):** instead of one LLM call, the model can use tools (`search_code`, `read_file`, `find_references`, `list_directory`) for up to 4 steps to follow the code before answering.
 
 ## Evaluation
 
@@ -34,11 +38,25 @@ Dev split, 117 issues (each later change, e.g. reranking or the agent, is measur
 
 | Method | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
 |---|---|---|---|---|---|---|---|---|
+| Whole-file BM25 (the SWE-bench paper's retrieval setup, reproduced) | 40.2% | 56.4% | 61.5% | 70.9% | - | - | - | - |
 | Dense only (baseline, `bge-small-en-v1.5`) | 55.6% | 74.4% | 82.9% | 85.5% | 22.2% | 34.0% | 42.9% | 55.7% |
 | Hybrid: dense + BM25, rank fusion | 53.8% | 79.5% | 84.6% | 88.9% | 20.2% | 42.0% | 48.7% | 58.4% |
 | **+ BM25 reads long chunks in windows, example scripts skipped (current)** | **59.0%** | **82.1%** | **85.5%** | **89.7%** | **23.4%** | **42.9%** | **50.3%** | **62.6%** |
 
 The current row is measured through the same code the `repo-intel search` command runs (`src/repo_intel/engine.py`). Details in `EXPERIMENTS.md`.
+
+**Held-out test split, 183 issues** (run once at the end, with the settings chosen on dev; never used for tuning):
+
+| Method | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|---|---|---|
+| Whole-file BM25 (SWE-bench paper's setup) | 30.1% | 48.6% | 57.4% | 67.8% | - | - | - | - |
+| Dense only (baseline) | 46.4% | 67.8% | 74.9% | 85.2% | 20.2% | 33.8% | 42.1% | 51.9% |
+| Hybrid: dense + BM25 | 51.9% | 73.8% | 82.0% | 87.4% | 20.3% | 37.3% | 45.5% | 57.9% |
+| **Current search** | **51.4%** | **77.0%** | **83.6%** | **88.0%** | **21.4%** | **39.5%** | **49.6%** | **58.8%** |
+
+The dev gains hold on unseen issues. Current search vs whole-file BM25: **+21.3 points at file R@1 [+13.1, +29.5]** and **+28.4 at R@3 [+20.8, +36.1]** (p < 0.001). Vs the dense baseline: **+9.3 at file R@3 [+4.4, +14.2]**, 20 issues won and 3 lost (p < 0.001); R@1 +4.9 and R@10 +2.7 are within noise. Absolute numbers are lower than on dev (file R@1 51.4% vs 59.0%): the test split is a different mix of issues, and nothing was tuned on it.
+
+How sure are these numbers? With 117 issues, one issue is 0.85 points, so `eval/report.py` gives every number a 95% bootstrap interval and tests each "better" on the same issues (paired). Current search vs the dense baseline: file R@3 **+7.7 points [+1.7, +13.7]**, 11 issues won and 2 lost (exact McNemar p = 0.02); at R@1, R@5 and R@10 the gain is within noise (p ≥ 0.18). Current search vs the SWE-bench-style whole-file BM25: **+18.8 points at file R@1 [+10.3, +28.2]** and +25.6 at R@3 (both p < 0.001).
 
 **Plan generation** (dev split, 117 issues, Gemini 3.5 Flash Lite on the free tier). The LLM reads the issue plus code from search's top 10 files and names the files and functions to change. Question: is its first answer right more often than search's first result? Here "right" means the first file (or function) is one the real fix changed; function scores cover the 112 fixes that edit an existing function.
 
@@ -50,6 +68,8 @@ The current row is measured through the same code the `repo-intel search` comman
 
 Ceiling (the right file / function was among the code shown): 89.7% / 67.0%.
 
+On the **held-out test split (183 issues)**: search alone 51.4% / 25.6%, **LLM plan 78.1% / 52.2%** (first file / first function right; ceiling 88.0% / 64.4%), 0 plans with made-up names. The LLM's gain over search: **+26.8 points** for the file [+20.2, +33.9], 52 issues won and 3 lost (p < 0.001).
+
 **Agent vs one-shot plan** (all 117 dev issues, same issues for both). The agent starts from the same search results, then may use up to 4 tool steps.
 
 | Method (117 issues) | First file right | First function right (112 issues) | LLM calls per issue |
@@ -57,7 +77,7 @@ Ceiling (the right file / function was among the code shown): 89.7% / 67.0%.
 | One-shot plan | 82.1% | 58.0% | 1 |
 | **Agent** | **84.6%** | **68.8%** | 4.2 |
 
-The real gain is the function: the agent opens the file around a candidate and picks the right method (15 issues won, 3 lost; paired exact test p = 0.008). The file gain (6 won, 3 lost, p = 0.5) could be luck. Details and the step-limit experiments in `EXPERIMENTS.md`.
+The real gain is the function: the agent opens the file around a candidate and picks the right method (+10.7 points [+3.6, +17.9]; 15 issues won, 3 lost; paired exact test p = 0.008). The file gain (6 won, 3 lost, p = 0.5) could be luck. Details and the step-limit experiments in `EXPERIMENTS.md`.
 
 ## Status
 
@@ -66,18 +86,30 @@ Done:
 - **Evaluation:** SWE-bench Lite harness with a fixed dev/test split, file- and function-level recall, baseline recorded first; every change logged in `EXPERIMENTS.md`.
 - **Plan generation** with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), checked for made-up files and functions (a function the fix would *add* is shown as new, not as an error).
 - **MCP server** (`search_code`, `plan_for_issue`) that keeps the model loaded between calls and indexes big repos in the background.
-- **Agent** loop with 4 tools, measured against one-shot (above).
+- **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
+- **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: make the agent usable from the CLI and `plan_for_issue`, then report the held-out test split (183 issues, not touched yet) and test on repos outside SWE-bench.
+Next: the LLM plan and the agent on the held-out test split (retrieval is done, above), then repos outside SWE-bench.
 
 Limits: Python only; all numbers so far are on the dev split, which was used for tuning.
 
 ## Setup
 
+As a tool (Python 3.13):
+
+```bash
+pip install repo-intel            # or: uv tool install repo-intel
+repo-intel search path/to/repo "describe the bug"   # no key needed
+```
+
+`plan` needs an LLM: set `LLM_API_KEY` and `LLM_MODEL` in the environment or in a `.env` file in the folder you run it from (see `.env.example`; a free Gemini key works). Indexes and embeddings are saved in `~/.cache/repo-intel` (set `REPO_INTEL_CACHE` to change it).
+
+For development (tests, eval):
+
 ```bash
 uv sync
 uv run pytest
-cp .env.example .env   # then put your own LLM API key in .env (a free Gemini key works)
+cp .env.example .env   # then put your own LLM API key in .env
 ```
 
 ## Usage
@@ -89,6 +121,10 @@ uv run repo-intel search path/to/repo "HTTPDigestAuth fails on non-latin credent
 # A full plan: which files and functions to change, why, and the steps.
 # The issue can be a GitHub issue link, a text file, or the text itself.
 uv run repo-intel plan path/to/repo https://github.com/psf/requests/issues/6102
+
+# The same, but the LLM may explore the repo with tools first (better function picks,
+# ~4x the LLM calls); the plan ends with the steps it took.
+uv run repo-intel plan path/to/repo https://github.com/psf/requests/issues/6102 --agent
 ```
 
 Example output (a real open issue, on today's `psf/requests`):
@@ -112,7 +148,7 @@ Checked by hand: right file and function. `build_digest_header` puts `self.usern
 
 ## Use it from an AI coding assistant (MCP server)
 
-`repo-intel-mcp` is an [MCP](https://modelcontextprotocol.io) server with two tools, `search_code` and `plan_for_issue`, so assistants such as Claude Code or Cursor can call the engine themselves. It stays running between calls: the model loads once, so after the first call a search on `psf/requests` takes ~0.1 s instead of ~14 s per CLI run.
+`repo-intel-mcp` is an [MCP](https://modelcontextprotocol.io) server with two tools, `search_code` and `plan_for_issue` (pass `agent=true` for the agent), so assistants such as Claude Code or Cursor can call the engine themselves. It stays running between calls: the model loads once, so after the first call a search on `psf/requests` takes ~0.1 s instead of ~14 s per CLI run.
 
 Add it to the assistant's MCP config (Claude Code: `.mcp.json` in the project you work on; Cursor: `.cursor/mcp.json`), with the path of your repo-intel clone:
 
@@ -129,6 +165,28 @@ Add it to the assistant's MCP config (Claude Code: `.mcp.json` in the project yo
 ```
 
 `--directory` makes the server run from the repo-intel folder, where it finds `.env` and its caches. `HF_HUB_OFFLINE=1` skips a Hugging Face check on every start (remove it for the very first run, which downloads the embedding model). The first search of a repo embeds every function once (~0.1 s each on a laptop CPU). Small repos are done within the call; for a large one (e.g. scrapy, 2,651 functions, ~4 min) the server replies at once that it is indexing in the background, and later calls report progress instead of hanging. To have it ready beforehand: `uv run repo-intel embed /path/to/repo`.
+
+## GitHub issue bot
+
+When an issue is opened, a GitHub Action can comment the files most likely to need a change, each linked to the best-matching lines. Search only: no LLM, no API key, runs on the free GitHub runner (CPU). Add this to the repo you maintain as `.github/workflows/triage.yml`:
+
+```yaml
+name: Issue triage
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  issues: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shubhutf/repo-intel@main
+```
+
+The first run embeds every function of the repo (a few minutes for a mid-size repo); the embeddings are cached, so later runs only embed what changed. The issue text reaches the shell only through environment variables, so an issue title can't inject commands. Try it locally: `repo-intel triage path/to/repo issue.txt`.
 
 ## License
 

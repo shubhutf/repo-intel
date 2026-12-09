@@ -9,6 +9,14 @@ authors = [
     { name = "shubhutf", email = "192350605+shubhutf@users.noreply.github.com" }
 ]
 requires-python = ">=3.13"
+keywords = ["code search", "rag", "retrieval", "llm", "agent", "mcp", "github issues", "swe-bench"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
 dependencies = [
     "httpx>=0.29.0",
     "mcp>=2.3.0",
@@ -16,6 +24,11 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "sentence-transformers>=6.3.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/shubhutf/repo-intel"
+Repository = "https://github.com/shubhutf/repo-intel"
+Experiments = "https://github.com/shubhutf/repo-intel/blob/main/EXPERIMENTS.md"
 
 [project.scripts]
 repo-intel = "repo_intel:main"
@@ -29,8 +42,13 @@ build-backend = "uv_build"
 dev = [
     "pyarrow>=26.0.1",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
 # Only our own tests: data/repos/ holds checked-out projects with thousands of test files.
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+exclude = ["data"]  # checked-out target repos, not our code

@@ -15,9 +15,16 @@ def main() -> None:
     search_parser.add_argument("path")
     search_parser.add_argument("query")
     search_parser.add_argument("-k", type=int, default=10, help="number of results (default 10)")
+    triage_parser = commands.add_parser("triage", help="likely files for an issue, as a Markdown comment (GitHub bot)")
+    triage_parser.add_argument("path")
+    triage_parser.add_argument("issue", help="a text file with the issue (title + body), or the text itself")
+    triage_parser.add_argument("-k", type=int, default=5, help="number of files (default 5)")
+    triage_parser.add_argument("--link", help="https://github.com/<owner>/<repo>/blob/<commit>, to link the files")
     plan_parser = commands.add_parser("plan", help="write an implementation plan for an issue (needs .env)")
     plan_parser.add_argument("path")
     plan_parser.add_argument("issue", help="a GitHub issue link, a text file, or the issue text itself")
+    plan_parser.add_argument("--agent", action="store_true",
+                             help="let the LLM explore the repo with tools first (better function picks, ~4x the LLM calls)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -36,22 +43,42 @@ def main() -> None:
         embed(chunks)
     elif args.command == "search":
         search(chunks, args.query, args.k)
+    elif args.command == "triage":
+        triage(chunks, args.issue, args.k, args.link)
     elif args.command == "plan":
-        plan(chunks, issue, client)
+        plan(chunks, issue, client, args.path if args.agent else None)
 
 
-def plan(chunks, issue, client):
+def plan(chunks, issue, client, agent_repo=None):
     from repo_intel.embedder import Embedder
     from repo_intel.engine import Searcher
     from repo_intel.plan import format_plan, generate_plan
 
     print(f"Issue: {issue.splitlines()[0] if issue else '(empty)'}\n")
-    searched, scores = Searcher(Embedder()).search(chunks, issue)  # the same pipeline the eval scores
+    searcher = Searcher(Embedder())  # the same pipeline the eval scores
+    if agent_repo is not None:
+        from repo_intel.agent import AgentTools, FolderFiles, format_steps, run_agent
+
+        result = run_agent(client, issue, AgentTools(FolderFiles(agent_repo), chunks, searcher))
+        print(format_plan(result.plan, chunks))
+        print("\n" + format_steps(result))
+        return
+    searched, scores = searcher.search(chunks, issue)
     start = time.perf_counter()
     result = generate_plan(client, issue, searched, scores)
     print(format_plan(result, chunks))
     print(f"\n({len(result.context)} snippets from search shown to {client.config.model}, "
           f"plan in {time.perf_counter() - start:.1f}s)")
+
+
+def triage(chunks, issue, k, link):
+    from repo_intel.embedder import Embedder
+    from repo_intel.engine import Searcher
+    from repo_intel.issues import read_issue
+    from repo_intel.search import format_triage
+
+    searched, scores = Searcher(Embedder()).search(chunks, read_issue(issue))
+    print(format_triage(searched, scores, k, link))
 
 
 def print_chunk_stats(chunks):
@@ -87,7 +114,7 @@ def search(chunks, query, k):
     searcher = Searcher(Embedder())  # the production pipeline: hybrid, BM25 windows, examples skipped
     # Embed (cached after the first run) and load the model before the timer, so we time only the search.
     searcher.embedder.embed_chunks(chunks)
-    searcher.embedder.model
+    _ = searcher.embedder.model  # the property loads the model
 
     start = time.perf_counter()
     searched, scores = searcher.search(chunks, query)

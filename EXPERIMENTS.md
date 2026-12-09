@@ -2,6 +2,60 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-09: Held-out test split, one-shot plan (Day 19)
+
+Same settings as dev (Gemini 3.5 Flash Lite, 3 chunks per file), 183 issues, run once; Gemini 503s were retried, none failed.
+
+| Test, 183 issues | First file right | First function right (180) |
+|---|---|---|
+| Search alone (top result) | 51.4% (94) | 25.6% |
+| **One-shot plan** | **78.1% (143) [72.1, 83.6]** | **52.2% (94) [45.0, 59.4]** |
+| Ceiling (gold shown) | 88.0% | 64.4% |
+
+Plan vs search, paired: file **+26.8 [+20.2, +33.9]**, won 52 / lost 3; function +26.7 [+19.4, +33.9], won 52 / lost 4 (both p < 0.001). Made-up names: 0 plans; no file named: 7 plans. Dev was 82.1% / 58.0%: a few points lower on unseen issues, as with retrieval.
+
+## 2026-12-09: Held-out test split, retrieval (Day 19)
+
+The 183 test issues, untouched until now, run once with the settings chosen on dev (no changes after seeing them). 183/183 base commits fetched, gold file present in all; 459,914 distinct chunks, 44,037 not in the embedding cache (~1 h on the CPU). Same scripts as dev: `run_eval.py` (dense, BM25, hybrid, production), `run_file_bm25.py`, `report.py test`.
+
+| Test, 183 issues | File R@1 | R@3 | R@5 | R@10 | Function R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|---|---|---|---|
+| Whole-file BM25, all .py files | 30.1% | 48.6% | 57.4% | 67.8% | - | - | - | - |
+| Whole-file BM25, test files skipped | 35.0% | 51.4% | 60.1% | 73.2% | - | - | - | - |
+| Dense only (baseline) | 46.4% | 67.8% | 74.9% | 85.2% | 20.2% | 33.8% | 42.1% | 51.9% |
+| BM25 only (chunks) | 45.4% | 62.8% | 69.9% | 78.1% | 19.0% | 32.7% | 37.5% | 46.0% |
+| Hybrid | 51.9% | 73.8% | 82.0% | 87.4% | 20.3% | 37.3% | 45.5% | 57.9% |
+| **Production** | **51.4%** | **77.0%** | **83.6%** | **88.0%** | **21.4%** | **39.5%** | **49.6%** | **58.8%** |
+
+Paired (production vs ...), 95% interval, wins/losses, exact McNemar p:
+- whole-file BM25 (all files): R@1 **+21.3 [+13.1, +29.5]**, 52/13, p < 0.001; R@3 **+28.4 [+20.8, +36.1]**, 57/5.
+- dense baseline: R@1 +4.9 [-1.1, +10.9], 20/11, p = 0.15 (noise); **R@3 +9.3 [+4.4, +14.2], 20/3, p < 0.001**; R@5 +8.7, 19/3, p < 0.001; R@10 +2.7, p = 0.30 (noise); function R@5 +7.6, p = 0.03.
+- BM25 windows + skip examples on top of hybrid: R@3 +3.2, R@1 -0.5: small, as on dev.
+
+Reading: the pattern from dev holds (the gain is at R@3-R@5, not R@1, and is large vs the SWE-bench baseline). Everything is ~5-8 points lower than dev at R@1, so the dev numbers were somewhat optimistic, as expected from tuning on them. These test numbers are the ones to quote.
+
+## 2026-12-09: Standard baseline: whole-file BM25, as in the SWE-bench paper (Day 19)
+
+Our own baseline (dense, Day 6) only shows what our later changes added. To say what the whole design adds, compare with the retriever the SWE-bench paper uses: each file is one document, ranked by BM25 on the issue text. `eval/run_file_bm25.py` reproduces it (close, not identical: Pyserini's defaults k1 = 0.9, b = 0.4, plain lowercased words, no stemming; every .py file at the base commit, read from git). Options: reuse our chunk-level BM25 (rejected: our tokenizer and chunking are our own ideas, so it isn't the outside baseline); install Pyserini (rejected: needs Java, heavy for a ₹0 laptop setup, and the few differences above are documented instead).
+
+| Dev, 117 issues | File R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|
+| Whole-file BM25, all .py files | 40.2% | 56.4% | 61.5% | 70.9% |
+| Whole-file BM25, test files skipped | 42.7% | 59.0% | 65.8% | 71.8% |
+| **Ours (production search)** | **59.0%** | **82.1%** | **85.5%** | **89.7%** |
+
+Paired, ours vs whole-file BM25 (all files): R@1 **+18.8 [+10.3, +28.2]**, won 28 / lost 6, p < 0.001; R@3 +25.6 [+17.1, +35.0], won 34 / lost 4. Skipping test files is worth only ~2.5 points of that; the rest is chunking + hybrid ranking. Takes 3 minutes (no model), results in `eval/results/bm25file-*_dev.jsonl`.
+
+## 2026-12-09: Error bars on every result (Day 19)
+
+`eval/report.py` (no model, no LLM; reads the saved results) gives every number a 95% bootstrap interval (10,000 draws of the 117 issues, fixed seed) and tests each comparison on the same issues: the paired difference with its interval, and the exact McNemar p-value (of the issues where two methods disagree, is the split more uneven than coin flips?). Options for "is it real": bootstrap + McNemar (chosen: no assumptions about the shape of the scores, McNemar is the textbook paired test for right/wrong); a t-test (rejected: assumes roughly normal scores, and 0/1 scores aren't); intervals alone (rejected: two overlapping intervals can still hide a real paired gain, since issue difficulty is shared).
+
+What it changes in the story (dev, n = 117):
+- One issue = 0.85 points; a single result like file R@1 59.0% is really "somewhere in 49.6-67.5%".
+- Production search vs dense baseline: significant only at **file R@3: +7.7 [+1.7, +13.7], won 11 / lost 2, p = 0.02** (function R@3 also +8.9, p = 0.02). R@1 +3.4 (p = 0.50), R@5 +2.6 (p = 0.51), R@10 +4.3 (p = 0.18): within noise. Earlier entries reported these as gains; they are not proven.
+- Production search vs BM25 alone: file R@1 +15.4 (p < 0.001), R@5 +12.0 (p < 0.001).
+- Agent vs one-shot (3 per file): function **+10.7 [+3.6, +17.9], p = 0.008**; file +2.6 [-2.6, +7.7], p = 0.51.
+
 ## 2026-12-09: Agent vs one-shot, all 117 dev issues (Day 18)
 
 The last 36 dev issues ran after the quota reset (5 hit a rate limit, HTTP 429, and were simply re-run; none were skipped). The 81 earlier records were re-labelled with the Day 18 "new vs made up" check (no LLM calls; only `hallucinations`/`new_functions` changed). Same 117 issues for both methods:

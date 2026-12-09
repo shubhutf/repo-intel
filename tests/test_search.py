@@ -1,7 +1,14 @@
 import numpy as np
 
 from repo_intel.chunker import Chunk
-from repo_intel.search import ranks, reciprocal_rank_fusion, search_chunks, search_files, top_k_indices
+from repo_intel.search import (
+    format_triage,
+    ranks,
+    reciprocal_rank_fusion,
+    search_chunks,
+    search_files,
+    top_k_indices,
+)
 
 
 def unit(*values):
@@ -76,3 +83,17 @@ def test_rrf_rewards_being_high_in_either_list():
     # chunk 1 is 2nd in both lists; chunks 0 and 2 are 1st in one and 3rd in the other
     assert fused[0] == fused[2] == 1 / 61 + 1 / 63
     assert fused[1] == 2 / 62
+
+
+def test_format_triage_lists_files_with_links_to_the_best_lines():
+    chunks = [
+        Chunk("pkg/save.py", "save_file", "function", 3, 9, "def save_file(): ..."),
+        Chunk("pkg/save.py", "helper", "function", 12, 14, "def helper(): ..."),
+        Chunk("pkg/view.py", "index", "function", 1, 2, "def index(): ..."),
+    ]
+    scores = np.array([0.9, 0.2, 0.5])
+    comment = format_triage(chunks, scores, k=2, link="https://github.com/o/r/blob/abc123")
+    assert "1. [`pkg/save.py`](https://github.com/o/r/blob/abc123/pkg/save.py#L3-L9): best match `save_file`" in comment
+    assert "2. [`pkg/view.py`]" in comment
+    assert "3." not in comment  # k files only
+    assert "`pkg/save.py`: best match" in format_triage(chunks, scores, k=1)  # no link: plain path
