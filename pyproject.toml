@@ -1,5 +1,5 @@
 [project]
-name = "repo-intel"
+name = "repo-intel-engine"
 version = "0.1.0"
 description = "Given a GitHub issue, find where in an unfamiliar codebase the change needs to go."
 readme = "README.md"
@@ -48,6 +48,9 @@ dev = [
 [tool.pytest.ini_options]
 # Only our own tests: data/repos/ holds checked-out projects with thousands of test files.
 testpaths = ["tests"]
+
+[tool.uv.build-backend]
+module-name = "repo_intel"  # PyPI name is repo-intel-engine (repo-intel is too close to an existing "repointel")
 
 [tool.ruff]
 line-length = 120

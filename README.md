@@ -1,10 +1,13 @@
 # Repo Intel
 
 [![CI](https://github.com/shubhutf/repo-intel/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhutf/repo-intel/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/repo-intel-engine)](https://pypi.org/project/repo-intel-engine/)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/shubhutf/repo-intel/blob/main/LICENSE)
 
 Given a GitHub issue, find **where** in an unfamiliar codebase the change needs to go: which files, which functions, why, and a step-by-step implementation plan.
+
+**Results (183 held-out SWE-bench Lite issues):** the right file is in the top 3 for 77% of issues, vs 49% for the SWE-bench paper's BM25 retriever; the LLM plan names the right file first 78% of the time. Read the [technical write-up](https://github.com/shubhutf/repo-intel/blob/main/docs/writeup.md) for what worked, what didn't, and why.
 
 ## The problem
 
@@ -43,7 +46,7 @@ Dev split, 117 issues (each later change, e.g. reranking or the agent, is measur
 | Hybrid: dense + BM25, rank fusion | 53.8% | 79.5% | 84.6% | 88.9% | 20.2% | 42.0% | 48.7% | 58.4% |
 | **+ BM25 reads long chunks in windows, example scripts skipped (current)** | **59.0%** | **82.1%** | **85.5%** | **89.7%** | **23.4%** | **42.9%** | **50.3%** | **62.6%** |
 
-The current row is measured through the same code the `repo-intel search` command runs (`src/repo_intel/engine.py`). Details in `EXPERIMENTS.md`.
+The current row is measured through the same code the `repo-intel search` command runs (`src/repo_intel/engine.py`). Details in [EXPERIMENTS.md](https://github.com/shubhutf/repo-intel/blob/main/EXPERIMENTS.md).
 
 **Held-out test split, 183 issues** (run once at the end, with the settings chosen on dev; never used for tuning):
 
@@ -82,23 +85,23 @@ The real gain is the function: the agent opens the file around a candidate and p
 ## Status
 
 Done:
-- **Retrieval:** AST chunking, cached embeddings, hybrid search (BM25 + dense, BM25 reads long chunks in windows), example scripts skipped, incremental re-indexing (django: 22 s -> 0.4 s when nothing changed). Cross-encoder reranking was tried and rejected (worse and too slow on CPU).
+- **Retrieval:** AST chunking, cached embeddings, hybrid search (BM25 + dense, BM25 reads long chunks in windows), example scripts skipped, incremental re-indexing (django: 22 s -> 0.4 s when nothing changed). Tried, measured and rejected: cross-encoder reranking (worse and too slow on CPU), a fine-tuned embedding model (better alone, no gain inside hybrid search) and import/call-graph re-ranking (no gain); see [EXPERIMENTS.md](https://github.com/shubhutf/repo-intel/blob/main/EXPERIMENTS.md).
 - **Evaluation:** SWE-bench Lite harness with a fixed dev/test split, file- and function-level recall, baseline recorded first; every change logged in `EXPERIMENTS.md`.
 - **Plan generation** with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), checked for made-up files and functions (a function the fix would *add* is shown as new, not as an error).
 - **MCP server** (`search_code`, `plan_for_issue`) that keeps the model loaded between calls and indexes big repos in the background.
 - **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
 - **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: the LLM plan and the agent on the held-out test split (retrieval is done, above), then repos outside SWE-bench.
+Next: the agent on the held-out test split (retrieval and one-shot plans are done, above), then repos outside SWE-bench with multi-file fixes.
 
-Limits: Python only; all numbers so far are on the dev split, which was used for tuning.
+Limits: Python only; SWE-bench Lite has single-file fixes only, so multi-file changes are not measured yet. Dev numbers were used for tuning; quote the test numbers.
 
 ## Setup
 
 As a tool (Python 3.13):
 
 ```bash
-pip install repo-intel            # or: uv tool install repo-intel
+pip install repo-intel-engine     # or: uv tool install repo-intel-engine (the command is still `repo-intel`)
 repo-intel search path/to/repo "describe the bug"   # no key needed
 ```
 
