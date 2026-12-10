@@ -2,6 +2,26 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-10: Import/call-graph re-ranking: negative result
+
+Idea: some fixes sit one hop away from where the symptom is (an import or a call), e.g. `sympy-12236` (fix at rank 287). `src/repo_intel/graph.py` links files by imports (both directions, relative imports resolved) and by calls to names defined in at most 3 files (`save`, `get` etc. are too ambiguous to follow). Built from the chunks already in the index; 4 unit tests.
+
+Headroom check first (dev, production ranking): the gold file is linked to the top 3 files in 17 of the 21 issues that miss at R@3, including 10 of the 12 that miss at R@10. But the top 3 files have ~50-80 linked files (median: 22 imported, 10 importers, 54 called), so "linked" alone barely separates the fix from the rest.
+
+Options: add linked files to the results (rejected: ~60 decoys per issue); boost linked files' scores by a weight (rejected: a tuned weight on 117 issues overfits); **re-order only** (tried): the top S files stay, and inside search ranks S+1..N linked files move ahead of unlinked ones. The graph never adds a file the search didn't already rank. `eval/run_graph_eval.py` runs production search once per issue (reproduces the production run exactly, 117/117) and scores 5 settings.
+
+| Dev, 117 issues | File R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|
+| Production (no graph) | 59.0% | 82.1% | 85.5% | 89.7% |
+| seeds 1, window 10 | 59.0% | 79.5% | 82.1% | 89.7% |
+| seeds 3, window 10 | 59.0% | 82.1% | 86.3% | 89.7% |
+| seeds 3, window 20 (best) | 59.0% | 82.1% | 86.3% | 90.6% |
+| seeds 3, window 30 | 59.0% | 82.1% | 86.3% | 90.6% |
+
+Paired, best setting vs production: R@5 +0.9 [+0.0, +2.6] (1/0), R@10 +0.9 [-2.6, +4.3] (3/2): noise. The gold file moved up in 5 issues and down in 2, mostly by a few places that don't cross a cut-off. With 1 seed it hurts (R@3 -2.6, won 5 / lost 8): the top file's neighbours push the fix down when it was already at rank 2-3.
+
+Reading: the search already returns a graph-local neighbourhood (files near the right one are themselves linked to it), so being linked to the top files is true of most candidates, right or wrong. Decision: **not in the production search**; the test split was not spent. `graph.py` stays for the agent, which can follow one link at a time with the LLM judging relevance (its `find_references` tool already does this by name). Untried: weighting links (a call from the top-ranked function vs any chunk of the file), 2-hop paths, or using the graph only when search confidence is low.
+
 ## 2026-12-10: Fine-tuned retriever (bge-small on SWE-bench train): negative result for production
 
 Question: does teaching the embedding model what "issue -> the function its fix changed" looks like beat the off-the-shelf bge-small?

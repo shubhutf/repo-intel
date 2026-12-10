@@ -56,6 +56,8 @@ The function gain is real: +10.7 points (95% interval +3.6 to +17.9), 15 issues 
 
 **Fine-tuning the embedder.** I fine-tuned bge-small on 3,735 issues from SWE-bench's training repos (none of the eval repos), on a free Colab GPU in 5 minutes. On its own it got better: right file in the top 3 went from 74% to 82% (won 11, lost 2). Inside my real search, which already mixes in keyword matching, the gain vanished (every difference within noise). The keyword side was already doing what the training taught. I kept the off-the-shelf model and didn't spend the held-out test set on it.
 
+**Following imports and calls.** The fix is often one import or call away from the top results (17 of the 21 dev misses at top 3). But the top files have 50-80 such neighbours, so "linked to the top files" is true of most candidates, right or wrong. Moving linked files up changed 1 issue in 117. I left it out of search; following links one at a time, with the LLM deciding, is the agent's job.
+
 **Smaller "gains" that weren't.** With error bars, several gains I had reported earlier (e.g. my search vs embeddings alone at top 1, +3.4 points) turn out to be within noise. With 117 issues, one issue is 0.85 points.
 
 ## Engineering that mattered
@@ -80,6 +82,6 @@ The gain over the SWE-bench setup holds: +21.3 points at top 1, +28.4 at top 3 (
 
 ## What's next
 
-- Follow imports and calls (a code graph) for bugs whose symptom is far from the cause, like `sympy-12236`, where the fix was at rank 287.
+- Repos outside SWE-bench, with multi-file fixes and non-Python files.
 
 Code, eval and every experiment: https://github.com/shubhutf/repo-intel
