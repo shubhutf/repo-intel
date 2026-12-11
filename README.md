@@ -9,6 +9,10 @@ Given a GitHub issue, find **where** in an unfamiliar codebase the change needs 
 
 **Results (183 held-out SWE-bench Lite issues):** the right file is in the top 3 for 77% of issues, vs 49% for the SWE-bench paper's BM25 retriever; the LLM plan names the right file first 78% of the time; with tools, the agent picks the right function first 63% of the time (vs 52% without). Read the [technical write-up](https://github.com/shubhutf/repo-intel/blob/main/docs/writeup.md) for what worked, what didn't, and why.
 
+![Demo: search and plan for psf/requests issue 6102](https://raw.githubusercontent.com/shubhutf/repo-intel/main/docs/demo.gif)
+
+*`search` and `plan` on [psf/requests#6102](https://github.com/psf/requests/issues/6102): the right file is first, and the plan points at `build_digest_header`, where the credentials are formatted into the header (lines 221 and 254). Waiting pauses shortened (model loading took ~12 s, the LLM call 2.7 s).*
+
 ## The problem
 
 Developers new to a codebase (open-source contributors, new hires) spend hours tracing which files matter before they can write a single line. AI coding assistants have the same problem: they are only as good as the code context they retrieve.

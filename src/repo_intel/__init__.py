@@ -2,6 +2,7 @@ import argparse
 import logging
 import time
 from collections import Counter
+from pathlib import Path
 
 from repo_intel.engine import index_repo
 
@@ -26,6 +27,8 @@ def main() -> None:
     plan_parser.add_argument("--agent", action="store_true",
                              help="let the LLM explore the repo with tools first (better function picks, ~4x the LLM calls)")
     args = parser.parse_args()
+    if not Path(args.path).is_dir():  # else a typo or a missing clone gives an empty search, not an error
+        parser.error(f"not a folder: {args.path} (pass the path of a local clone of the repo)")
 
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("repo_intel").setLevel(logging.INFO)  # our own progress lines (index, embedding)
@@ -36,6 +39,8 @@ def main() -> None:
         issue = read_issue(args.issue)
         client = LLMClient(load_config())
     chunks = index_repo(args.path)  # test files skipped, the same chunks the eval scores
+    if not chunks:
+        parser.error(f"no Python source files found under {args.path} (test files are skipped)")
 
     if args.command == "chunk":
         print_chunk_stats(chunks)

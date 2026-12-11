@@ -83,8 +83,13 @@ class Embedder:
         """Load the model only when something actually needs embedding (loading takes seconds)."""
         if self._model is None:
             from sentence_transformers import SentenceTransformer  # slow import, so do it lazily
+            from transformers.utils import logging as hf_logging
 
-            self._model = SentenceTransformer(self.model_name, device="cpu")
+            hf_logging.disable_progress_bar()  # "Loading weights" bar: noise when loading from disk takes <1 s
+            try:  # the downloaded copy first: no Hugging Face Hub check (~2 s and warnings) on every run
+                self._model = SentenceTransformer(self.model_name, device="cpu", local_files_only=True)
+            except OSError:  # first run on this machine: download it
+                self._model = SentenceTransformer(self.model_name, device="cpu")
             self._model.max_seq_length = self.max_tokens
         return self._model
 
