@@ -78,7 +78,13 @@ The 183 held-out issues, run once with the settings chosen on dev:
 
 The gain over the SWE-bench setup holds: +21.3 points at top 1, +28.4 at top 3 (p < 0.001). Everything is 5-8 points lower than on dev at top 1, which is what tuning on dev does to dev numbers. These are the numbers I quote.
 
-*LLM plan and agent on the test split: to fill in (the free LLM tier allows 500 calls a day).*
+| Test, 183 issues | Right file first | Right function first |
+|---|---|---|
+| Search alone | 51.4% | 25.6% |
+| One-shot LLM plan | 78.1% | 52.2% |
+| Agent (up to 4 tool steps) | **81.4%** | **62.8%** |
+
+The plan's gain over search is large (+26.8 points for the file, p < 0.001). The agent's gain over the one-shot plan is in the function (+10.6, 31 won and 12 lost, p = 0.005), almost exactly the dev result (+10.7); its file gain (+3.3) could be luck. 0 made-up names in either.
 
 ## What's next
 

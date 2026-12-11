@@ -56,6 +56,27 @@ def instances_by_repo(parquet: str, split: str):
     return sorted(by_repo.items(), key=lambda kv: len(kv[1]))
 
 
+def done_ids(results_file: Path) -> set[str]:
+    """Instances already in a results file, so a stopped run resumes. A run killed mid-write can
+    leave a cut-off last line (or zero bytes, seen on Windows/OneDrive). Such lines are dropped and
+    the file is rewritten without them, so the next result starts on a clean line; that instance
+    simply runs again."""
+    if not results_file.exists():
+        return set()
+    lines = results_file.read_text(encoding="utf-8").splitlines()
+    good = []
+    for line in lines:
+        try:
+            json.loads(line)["instance_id"]
+            good.append(line)
+        except (json.JSONDecodeError, KeyError, TypeError):
+            pass
+    if len(good) < len(lines):
+        print(f"warning: dropped {len(lines) - len(good)} broken line(s) from {results_file.name} "
+              "(a run was stopped mid-write?)")
+        results_file.write_text("".join(line + "\n" for line in good), encoding="utf-8")
+    return {json.loads(line)["instance_id"] for line in good}
+
 def worst_rank(score: float, all_scores: np.ndarray) -> int:
     """Rank counting every tie against us: 1 + how many others score at least as high.
     If the gold file ties with 5,000 files at score 0, it ranks 5,001st, not 1st."""
@@ -96,9 +117,7 @@ def score_instance(instance, chunks, scores: np.ndarray) -> dict:
 
 def evaluate(groups, method: str, results_file: Path, reranker: Reranker | None = None, bm25_windows: bool = True,
              skip_examples: bool = True, model: str | None = None):
-    done = set()
-    if results_file.exists():
-        done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
+    done = done_ids(results_file)
     uses_dense = method in ("dense", "hybrid", "rerank")
     embedder = (Embedder(model_name=model) if model else Embedder()) if uses_dense else None
 

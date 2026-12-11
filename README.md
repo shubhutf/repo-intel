@@ -7,7 +7,7 @@
 
 Given a GitHub issue, find **where** in an unfamiliar codebase the change needs to go: which files, which functions, why, and a step-by-step implementation plan.
 
-**Results (183 held-out SWE-bench Lite issues):** the right file is in the top 3 for 77% of issues, vs 49% for the SWE-bench paper's BM25 retriever; the LLM plan names the right file first 78% of the time. Read the [technical write-up](https://github.com/shubhutf/repo-intel/blob/main/docs/writeup.md) for what worked, what didn't, and why.
+**Results (183 held-out SWE-bench Lite issues):** the right file is in the top 3 for 77% of issues, vs 49% for the SWE-bench paper's BM25 retriever; the LLM plan names the right file first 78% of the time; with tools, the agent picks the right function first 63% of the time (vs 52% without). Read the [technical write-up](https://github.com/shubhutf/repo-intel/blob/main/docs/writeup.md) for what worked, what didn't, and why.
 
 ## The problem
 
@@ -80,7 +80,9 @@ On the **held-out test split (183 issues)**: search alone 51.4% / 25.6%, **LLM p
 | One-shot plan | 82.1% | 58.0% | 1 |
 | **Agent** | **84.6%** | **68.8%** | 4.2 |
 
-The real gain is the function: the agent opens the file around a candidate and picks the right method (+10.7 points [+3.6, +17.9]; 15 issues won, 3 lost; paired exact test p = 0.008). The file gain (6 won, 3 lost, p = 0.5) could be luck. Details and the step-limit experiments in `EXPERIMENTS.md`.
+The real gain is the function: the agent opens the file around a candidate and picks the right method (+10.7 points [+3.6, +17.9]; 15 issues won, 3 lost; paired exact test p = 0.008). The file gain (6 won, 3 lost, p = 0.5) could be luck.
+
+On the **held-out test split (183 issues)** the result holds: first function right **62.8% vs 52.2%** (+10.6 points [+3.9, +17.8], 31 won and 12 lost, p = 0.005); first file right 81.4% vs 78.1% (+3.3, p = 0.26, could be luck). 4.3 LLM calls and a median 14 s per issue; 0 made-up names. Details and the step-limit experiments in `EXPERIMENTS.md`.
 
 ## Status
 
@@ -92,7 +94,7 @@ Done:
 - **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
 - **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: the agent on the held-out test split (retrieval and one-shot plans are done, above), then repos outside SWE-bench with multi-file fixes.
+Next: repos outside SWE-bench, with multi-file fixes and non-Python files.
 
 Limits: Python only; SWE-bench Lite has single-file fixes only, so multi-file changes are not measured yet. Dev numbers were used for tuning; quote the test numbers.
 

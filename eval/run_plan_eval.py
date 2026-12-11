@@ -15,7 +15,7 @@ import argparse
 import json
 import time
 
-from run_eval import RESULTS_DIR, instances_by_repo
+from run_eval import RESULTS_DIR, done_ids, instances_by_repo
 from snapshot_chunks import load_snapshot
 
 from repo_intel.embedder import Embedder
@@ -46,9 +46,7 @@ def main():
     client = LLMClient(config)
     per_file = "" if args.per_file == 1 else f"_{args.per_file}perfile"  # 1 = the Day 11 file name
     results_file = RESULTS_DIR / f"plans_{config.model.replace('/', '_')}{per_file}_{args.split}.jsonl"
-    done = set()
-    if results_file.exists():
-        done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
+    done = done_ids(results_file)
 
     groups = instances_by_repo(args.parquet, args.split)
     everything = sorted((i for _, instances in groups for i in instances), key=lambda i: i.instance_id)

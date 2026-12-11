@@ -15,7 +15,7 @@ import json
 import logging
 
 from fetch_repos import repo_dir
-from run_eval import RESULTS_DIR, instances_by_repo
+from run_eval import RESULTS_DIR, done_ids, instances_by_repo
 from run_plan_eval import _is, spread
 from snapshot_chunks import load_snapshot
 
@@ -40,9 +40,7 @@ def main():
     config = load_config()
     client = LLMClient(config)
     results_file = RESULTS_DIR / f"agent_{config.model.replace('/', '_')}_{args.split}.jsonl"
-    done = set()
-    if results_file.exists():
-        done = {json.loads(line)["instance_id"] for line in results_file.read_text().splitlines()}
+    done = done_ids(results_file)
 
     everything = sorted((i for _, group in instances_by_repo(args.parquet, args.split) for i in group),
                         key=lambda i: i.instance_id)

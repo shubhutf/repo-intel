@@ -2,6 +2,20 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-11: Held-out test split, agent vs one-shot plan
+
+Same settings as dev (4 tool steps, Gemini 3.5 Flash Lite free tier), all 183 test issues, run once over three days of free quota (500 requests/day). No issue skipped: rate-limit (429) and network failures were re-run. One run was killed mid-write and left zero bytes at the end of the results file; the 156 complete records were kept and the resume step now drops broken lines (`done_ids` in `eval/run_eval.py`).
+
+| Same 183 test issues | First file right | First function right (180) | LLM calls per issue | Median time |
+|---|---|---|---|---|
+| Search alone (top result) | 51.4% | 25.6% | 0 | - |
+| One-shot plan | 78.1% [72.1, 83.6] | 52.2% [45.0, 59.4] | 1 | - |
+| **Agent** | **81.4% [75.4, 86.9]** | **62.8% [55.6, 69.4]** | 4.33 (793 total) | 13.6 s |
+
+Paired, agent vs one-shot: function **+10.6 [+3.9, +17.8], won 31 / lost 12, p = 0.005**; file +3.3 [-1.6, +8.2], won 13 / lost 7, p = 0.26 (could be luck). Made-up names: 0 plans; plans with new functions: 10; gold file seen by the agent: 176/183.
+
+Reading: the dev result holds on unseen issues, almost to the decimal (dev: function +10.7, p = 0.008; file +2.5, p = 0.5). The agent's value is picking the right function inside the right file, at ~4x the LLM calls. The 134-issue preview (function +11.4) was close this time, but it is still the full run that counts.
+
 ## 2026-12-10: Import/call-graph re-ranking: negative result
 
 Idea: some fixes sit one hop away from where the symptom is (an import or a call), e.g. `sympy-12236` (fix at rank 287). `src/repo_intel/graph.py` links files by imports (both directions, relative imports resolved) and by calls to names defined in at most 3 files (`save`, `get` etc. are too ambiguous to follow). Built from the chunks already in the index; 4 unit tests.
