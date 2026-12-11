@@ -1,6 +1,6 @@
 [project]
 name = "repo-intel-engine"
-version = "0.1.0"
+version = "0.1.1"
 description = "Given a GitHub issue, find where in an unfamiliar codebase the change needs to go."
 readme = "README.md"
 license = "MIT"
