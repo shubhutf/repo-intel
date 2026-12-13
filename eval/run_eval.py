@@ -29,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from fetch_repos import SPLIT_FILE
+from fetch_repos import SPLITS, split_ids
 from snapshot_chunks import load_snapshot
 
 from repo_intel.embedder import Embedder
@@ -48,7 +48,7 @@ RESULTS_DIR = Path(__file__).parent / "results"
 
 def instances_by_repo(parquet: str, split: str):
     """Instances of the split grouped by repo, smallest repo first."""
-    wanted = set(json.loads(SPLIT_FILE.read_text())[split])
+    wanted = split_ids(split)
     by_repo = defaultdict(list)
     for instance in load_swebench(parquet):
         if instance.instance_id in wanted:
@@ -167,7 +167,7 @@ def summarize(results_file: Path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("parquet")
-    parser.add_argument("split", choices=["dev", "test"])
+    parser.add_argument("split", choices=SPLITS)
     parser.add_argument("--method", choices=METHODS, required=True)
     parser.add_argument("--reranker", choices=RERANKERS, help="which cross-encoder, for --method rerank")
     # The production pipeline has both of these on; switch one off to measure what it is worth.

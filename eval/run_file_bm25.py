@@ -27,7 +27,7 @@ import subprocess
 import time
 
 import numpy as np
-from fetch_repos import repo_dir
+from fetch_repos import SPLITS, repo_dir
 from run_eval import KS, RESULTS_DIR, instances_by_repo, worst_rank
 
 from repo_intel.bm25 import BM25, STOPWORDS
@@ -82,7 +82,7 @@ def score(instance, names: list[str], scores: np.ndarray) -> dict:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("parquet")
-    parser.add_argument("split", choices=["dev", "test"])
+    parser.add_argument("split", choices=SPLITS)
     args = parser.parse_args()
 
     outputs = {variant: RESULTS_DIR / f"bm25file-{variant}_{args.split}.jsonl" for variant in ("all", "notests")}

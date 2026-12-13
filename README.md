@@ -88,19 +88,31 @@ The real gain is the function: the agent opens the file around a candidate and p
 
 On the **held-out test split (183 issues)** the result holds: first function right **62.8% vs 52.2%** (+10.6 points [+3.9, +17.8], 31 won and 12 lost, p = 0.005); first file right 81.4% vs 78.1% (+3.3, p = 0.26, could be luck). 4.3 LLM calls and a median 14 s per issue; 0 made-up names. Details and the step-limit experiments in `EXPERIMENTS.md`.
 
+### Second eval set: 300 recent fixes from xarray, mesa and networkx
+
+SWE-bench Lite only has single-file fixes and drops non-Python changes. `eval/mine_issues.py` mines closed issues fixed by exactly one merged PR (opened since 2024, issue opened before the PR, tests and changelogs dropped from the answer); 100 per repo, test-only. 29% of these fixes change several files, and 17.4% of the changed files are not `.py` (docs, CI, configs).
+
+| 300 issues, file recall | R@1 | R@3 | R@10 |
+|---|---|---|---|
+| Whole-file BM25 (SWE-bench paper's setup) | 25.6% | 44.5% | 63.7% |
+| **Repo Intel search, all changed files** | **54.9%** | **69.2%** | **76.2%** |
+| Repo Intel search, `.py` files only (269 issues) | 63.5% | 80.3% | 88.6% |
+
+On `.py` files the SWE-bench result holds on new, unseen fixes (R@3 80% vs 77%; +24.7 points over the baseline, p < 0.001). Not indexing docs and configs costs about 11 points, and multi-file fixes are harder (R@3 44% vs 79% for single-file). Details in `EXPERIMENTS.md`.
+
 ## Status
 
 Done:
 - **Retrieval:** AST chunking, cached embeddings, hybrid search (BM25 + dense, BM25 reads long chunks in windows), example scripts skipped, incremental re-indexing (django: 22 s -> 0.4 s when nothing changed). Tried, measured and rejected: cross-encoder reranking (worse and too slow on CPU), a fine-tuned embedding model (better alone, no gain inside hybrid search) and import/call-graph re-ranking (no gain); see [EXPERIMENTS.md](https://github.com/shubhutf/repo-intel/blob/main/EXPERIMENTS.md).
-- **Evaluation:** SWE-bench Lite harness with a fixed dev/test split, file- and function-level recall, baseline recorded first; every change logged in `EXPERIMENTS.md`.
+- **Evaluation:** SWE-bench Lite harness with a fixed dev/test split, file- and function-level recall, baseline recorded first; a second, mined set of 300 multi-file and non-Python fixes from xarray, mesa and networkx; every change logged in `EXPERIMENTS.md`.
 - **Plan generation** with a free LLM (any OpenAI-compatible provider, set in `.env`; see `.env.example`), checked for made-up files and functions (a function the fix would *add* is shown as new, not as an error).
 - **MCP server** (`search_code`, `plan_for_issue`) that keeps the model loaded between calls and indexes big repos in the background.
 - **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
 - **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: repos outside SWE-bench, with multi-file fixes and non-Python files.
+Next: index docs and config files too (they are 17% of the files real fixes change), measured on the mined set.
 
-Limits: Python only; SWE-bench Lite has single-file fixes only, so multi-file changes are not measured yet. Dev numbers were used for tuning; quote the test numbers.
+Limits: only `.py` files are indexed; multi-file fixes are found only partly (all files in the top 10 for 37% of them). Dev numbers were used for tuning; quote the test and mined-set numbers.
 
 ## Setup
 

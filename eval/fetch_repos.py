@@ -30,6 +30,14 @@ from repo_intel.evaluation import load_swebench
 
 REPOS_DIR = Path("data/repos")
 SPLIT_FILE = Path(__file__).parent / "swebench_lite_split.json"
+GSOC_SPLIT_FILE = Path(__file__).parent / "gsoc_split.json"  # written by mine_issues.py
+SPLITS = ("dev", "test", "gsoc")
+
+
+def split_ids(split: str) -> set[str]:
+    """Instance ids of a split: dev/test of SWE-bench Lite, or "gsoc", the set mined from real repos."""
+    file = GSOC_SPLIT_FILE if split == "gsoc" else SPLIT_FILE
+    return set(json.loads(file.read_text())[split])
 
 
 RETRY_WAITS = [10, 30, 60, 120, 180]  # seconds between attempts on a flaky connection
@@ -111,6 +119,12 @@ def checkout(path: Path, commit: str):
     with_retries(lambda: git("checkout", "--quiet", "--detach", "--force", commit, cwd=path), f"checkout {commit[:10]}")
 
 
+def exists_in_commit(path: Path, commit: str, file: str) -> bool:
+    """Is the file in the commit? Asks git, not the disk: the sparse checkout only puts .py files
+    on disk, but gold files of the mined set can be docs or configs."""
+    return bool(git("ls-tree", "--name-only", commit, "--", file, cwd=path).strip())
+
+
 def _make_writable_and_retry(func, path, _exc):
     """Git marks some files read-only, which stops shutil.rmtree on Windows."""
     os.chmod(path, stat.S_IWRITE)
@@ -123,7 +137,7 @@ def folder_mb(path: Path) -> float:
 
 def main():
     parquet, split_name, *only_repos = sys.argv[1:]
-    wanted = set(json.loads(SPLIT_FILE.read_text())[split_name])
+    wanted = split_ids(split_name)
     by_repo = defaultdict(list)
     for instance in load_swebench(parquet):
         if instance.instance_id in wanted and (not only_repos or instance.repo in only_repos):
@@ -139,7 +153,7 @@ def main():
             t = time.perf_counter()
             fetch_commit(path, instance.base_commit)
             checkout(path, instance.base_commit)
-            missing = [f for f in instance.gold_files if not (path / f).exists()]
+            missing = [f for f in instance.gold_files if not exists_in_commit(path, instance.base_commit, f)]
             py_files = sum(1 for _ in path.rglob("*.py"))
             status = f"MISSING GOLD {missing}" if missing else "ok"
             print(f"[{repo}] {n}/{len(instances)} {instance.instance_id}: {status} "

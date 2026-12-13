@@ -13,14 +13,13 @@ line numbers and code all match: line numbers matter for function-level scoring.
 """
 
 import gzip
-import json
 import pickle
 import sys
 import time
 from collections import defaultdict
 from pathlib import Path
 
-from fetch_repos import SPLIT_FILE, checkout, repo_dir
+from fetch_repos import SPLITS, checkout, repo_dir, split_ids
 
 from repo_intel.chunker import Chunk
 from repo_intel.engine import index_repo
@@ -38,7 +37,7 @@ def snapshot_path(repo: str, split: str) -> Path:
 def load_snapshot(repo: str) -> dict[str, list[Chunk]]:
     """instance_id -> its source chunks, for every saved instance of this repo (any split)."""
     instances = {}
-    for split in ("dev", "test"):
+    for split in SPLITS:
         if not snapshot_path(repo, split).exists():
             continue
         with gzip.open(snapshot_path(repo, split), "rb") as file:
@@ -50,7 +49,7 @@ def load_snapshot(repo: str) -> dict[str, list[Chunk]]:
 
 def main():
     parquet, split = sys.argv[1:3]
-    wanted = set(json.loads(SPLIT_FILE.read_text())[split])
+    wanted = split_ids(split)
     by_repo = defaultdict(list)
     for instance in load_swebench(parquet):
         if instance.instance_id in wanted:

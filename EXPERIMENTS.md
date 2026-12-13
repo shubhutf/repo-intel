@@ -2,6 +2,29 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-13: Second eval set: 300 real fixes from xarray, mesa and networkx
+
+Why: SWE-bench Lite only has single-file fixes and strips every non-Python change, so it can't say whether the engine works on multi-file fixes or how much it loses by indexing only `.py` files. `eval/mine_issues.py` mines closed issues whose fix was one merged PR (GitHub's own issue-PR link, `closingIssuesReferences`): PRs opened since 2024 (after SWE-bench and the embedding model's training data), exactly one closing issue, issue opened before the PR, index at the merge commit's first parent, gold = that commit → merge diff without tests and changelogs. The 100 most recent per repo; repos: pydata/xarray, mesa/mesa (both GSoC/NumFOCUS orgs with a merged PR of mine), networkx/networkx. **Test-only: nothing is tuned on it.** Skipped while mining: 4 issues closed by several PRs, 3 issues opened after their PR, 6 PRs with no source change. The exact 300 issues are saved in `eval/gsoc_issues.parquet` (re-mining later would pick newer PRs).
+
+What the set looks like: 501 changed files; **17.4% are not `.py`** (`.md` 24, `.rst` 23, `.yml`/`.yaml` 18, `.toml` 14, ...), **20.7% of issues** touch a non-`.py` file, **31 issues (10%) touch no `.py` file at all** (docs pages, CI workflows, configs), **29% are multi-file** (SWE-bench Lite: 0%). 79 changelog edits dropped.
+
+| Same 300 issues, file recall | R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|
+| Whole-file BM25, all .py (SWE-bench paper style) | 25.6% | 44.5% | 54.4% | 63.7% |
+| **Production (hybrid + BM25 windows + skip examples)** | **54.9% [49.8, 60.1]** | **69.2% [64.5, 73.9]** | 71.9% | 76.2% |
+| Production, `.py` gold files only (269 issues) | 63.5% | **80.3% [76.1, 84.5]** | 83.5% | 88.6% |
+
+Paired, production vs whole-file BM25: R@3 **+24.7 [+19.8, +29.6], won 74 / lost 4, p < 0.001**; R@1 +29.4. Function level (261 issues with an existing gold function): R@3 51.9%, R@10 71.0%.
+
+Per repo, R@3: mesa 85.5%, networkx 70.3%, xarray 51.8% (xarray has most of the docs/CI-only fixes and the most multi-file ones). Single-file fixes R@3 79.3%; multi-file 44.4% (all gold files in the top 10 for only 36.8% of them).
+
+Reading:
+1. The SWE-bench result generalises: on `.py` files of recent, unseen fixes, R@3 is 80.3% (SWE-bench test: 77%) and the margin over the paper's baseline is the same size (+25 vs +28 points).
+2. **Not indexing non-`.py` files costs ~11 points of R@3** (80.3% → 69.2%). With a `.py`-only index, all-files recall can never pass 85.1%.
+3. Multi-file fixes are the real weak spot: finding one file is usually fine, finding all of them is not.
+
+Decision (multi-language rule set on 2026-12-05): 17.4% non-`.py`, mostly docs/configs, falls in the 15-30% band: **add a plain-text chunker** for docs and configs, measured on this set against these numbers (and checked on SWE-bench dev to make sure it doesn't add decoys there).
+
 ## 2026-12-11: Held-out test split, agent vs one-shot plan
 
 Same settings as dev (4 tool steps, Gemini 3.5 Flash Lite free tier), all 183 test issues, run once over three days of free quota (500 requests/day). No issue skipped: rate-limit (429) and network failures were re-run. One run was killed mid-write and left zero bytes at the end of the results file; the 156 complete records were kept and the resume step now drops broken lines (`done_ids` in `eval/run_eval.py`).

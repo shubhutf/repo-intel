@@ -54,11 +54,17 @@ def load(stem: str, split: str) -> dict[str, dict] | None:
     return {r["instance_id"]: r for r in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
 
 
-def metrics(record: dict) -> dict[str, float]:
-    """The per-issue scores of one result line (1.0 / 0.0 for right / wrong)."""
+def metrics(record: dict, py_only: bool = False) -> dict[str, float]:
+    """The per-issue scores of one result line (1.0 / 0.0 for right / wrong).
+    py_only adds recall on the .py gold files alone (for the mined set, whose fixes also touch
+    docs and configs, which are not indexed)."""
     if "recall" in record:  # retrieval run
         scores = {f"file R@{k}": record["recall"][k] for k in KS}
-        if record["function_recall"] is not None:  # fixes that only add code have no function answer
+        py_ranks = [rank for file, rank in record.get("gold_ranks", {}).items() if file.endswith(".py")]
+        if py_only and py_ranks:  # issues whose fix touches no .py file have no .py answer
+            scores.update({f"file R@{k} .py only": sum(r is not None and r <= int(k) for r in py_ranks) / len(py_ranks)
+                           for k in KS})
+        if record.get("function_recall") is not None:  # fixes that only add code have no function answer
             scores.update({f"function R@{k}": record["function_recall"][k] for k in KS})
         return scores
     scores = {"first file right": float(record["llm_first_right"])}
@@ -67,10 +73,10 @@ def metrics(record: dict) -> dict[str, float]:
     return scores
 
 
-def table(records: dict[str, dict]) -> dict[str, list[float]]:
+def table(records: dict[str, dict], py_only: bool = False) -> dict[str, list[float]]:
     columns: dict[str, list[float]] = {}
     for record in records.values():
-        for name, value in metrics(record).items():
+        for name, value in metrics(record, py_only).items():
             columns.setdefault(name, []).append(value)
     return columns
 
@@ -82,7 +88,7 @@ def fmt(mean, low, high, signed=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("split", choices=["dev", "test"])
+    parser.add_argument("split", choices=["dev", "test", "gsoc"])
     split = parser.parse_args().split
 
     print(f"## {split} split: mean % [95% bootstrap interval]\n")
@@ -92,7 +98,7 @@ def main():
             if records is None:
                 continue
             print(f"{label} (n={len(records)})")
-            for name, values in table(records).items():
+            for name, values in table(records, split == "gsoc").items():
                 print(f"  {name:<22} {fmt(*bootstrap_ci(values))}  (n={len(values)})")
         print()
 
