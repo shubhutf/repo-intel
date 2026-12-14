@@ -82,8 +82,9 @@ def triage(chunks, issue, k, link):
     from repo_intel.issues import read_issue
     from repo_intel.search import format_triage
 
-    searched, scores = Searcher(Embedder()).search(chunks, read_issue(issue))
-    print(format_triage(searched, scores, k, link))
+    searcher, text = Searcher(Embedder()), read_issue(issue)
+    searched, scores = searcher.search(chunks, text)
+    print(format_triage(searched, scores, k, link, docs=searcher.search_docs(chunks, text)))
 
 
 def print_chunk_stats(chunks):
@@ -114,7 +115,7 @@ def embed(chunks):
 def search(chunks, query, k):
     from repo_intel.embedder import Embedder
     from repo_intel.engine import Searcher
-    from repo_intel.search import rank_chunks, rank_files
+    from repo_intel.search import DOC_FILES_SHOWN, rank_chunks, rank_files
 
     searcher = Searcher(Embedder())  # the production pipeline: hybrid, BM25 windows, examples skipped
     # Embed (cached after the first run) and load the model before the timer, so we time only the search.
@@ -136,3 +137,10 @@ def search(chunks, query, k):
     for rank, hit in enumerate(chunk_hits, 1):
         c = hit.chunk
         print(f"  {rank:>2}. {hit.score:.4f}  {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
+
+    doc_hits = rank_files(*searcher.search_docs(chunks, query), DOC_FILES_SHOWN)
+    if doc_hits:
+        print("\nDocs and config files that may need a change too:")
+        for rank, hit in enumerate(doc_hits, 1):
+            c = hit.best_chunk
+            print(f"  {rank:>2}. {hit.score:.4f}  {hit.file_path}:{c.start_line}-{c.end_line}")

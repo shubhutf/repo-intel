@@ -97,8 +97,9 @@ SWE-bench Lite only has single-file fixes and drops non-Python changes. `eval/mi
 | Whole-file BM25 (SWE-bench paper's setup) | 25.6% | 44.5% | 63.7% |
 | **Repo Intel search, all changed files** | **54.9%** | **69.2%** | **76.2%** |
 | Repo Intel search, `.py` files only (269 issues) | 63.5% | 80.3% | 88.6% |
+| **+ separate list of 3 docs/config files** (k code files + 3 docs) | **63.8%** | **78.1%** | **85.0%** |
 
-On `.py` files the SWE-bench result holds on new, unseen fixes (R@3 80% vs 77%; +24.7 points over the baseline, p < 0.001). Not indexing docs and configs costs about 11 points, and multi-file fixes are harder (R@3 44% vs 79% for single-file). Details in `EXPERIMENTS.md`.
+On `.py` files the SWE-bench result holds on new, unseen fixes (R@3 80% vs 77%; +24.7 points over the baseline, p < 0.001). Docs and config files are now indexed too, but as their own short list: ranked together with code they pushed the right code file down (SWE-bench dev R@3 82% → 62%). As a separate list they add +8.9 points on this set (30 issues won, 0 lost) and leave the code ranking exactly as it was. Multi-file fixes are still harder (R@3 44% vs 79% for single-file). Details in `EXPERIMENTS.md`.
 
 ## Status
 
@@ -110,9 +111,9 @@ Done:
 - **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
 - **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: index docs and config files too (they are 17% of the files real fixes change), measured on the mined set.
+Next: let plan generation see the docs list too (a docs-only fix still gets a code-only plan).
 
-Limits: only `.py` files are indexed; multi-file fixes are found only partly (all files in the top 10 for 37% of them). Dev numbers were used for tuning; quote the test and mined-set numbers.
+Limits: code search is Python-only (docs and configs get their own short list); multi-file fixes are found only partly (all files in the top 10 for 37% of them). Dev numbers were used for tuning; quote the test and mined-set numbers.
 
 ## Setup
 

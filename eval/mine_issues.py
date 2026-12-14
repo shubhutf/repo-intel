@@ -30,7 +30,6 @@ The set is for testing only: never tune anything on it.
 
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -38,14 +37,13 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from repo_intel.chunker import is_test_file
+from repo_intel.chunker import CHANGELOG, is_test_file
 from repo_intel.evaluation import DIFF_HEADER
 
 OUT_FILE = Path(__file__).parent / "gsoc_issues.parquet"
 SPLIT_FILE = Path(__file__).parent / "gsoc_split.json"
 SINCE = "2024-01-01"
 MAX_PER_REPO = 100  # most recent first; enough for a per-repo number with a usable interval
-CHANGELOG = re.compile(r"whats[-_]?new|change[-_]?log|^changes|history|release[-_]?notes|/release/release_", re.IGNORECASE)
 
 PRS_QUERY = """
 query($owner: String!, $name: String!, $after: String) {

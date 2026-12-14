@@ -1,12 +1,18 @@
 import textwrap
 
 from repo_intel.chunker import (
+    MAX_TEXT_BYTES,
     Chunk,
+    chunk_file,
     chunk_repo,
     chunk_source,
+    chunk_text_file,
     is_example_file,
     is_test_file,
+    is_text_file,
     named_in,
+    python_files,
+    source_files,
     split_into_windows,
 )
 
@@ -205,3 +211,53 @@ def test_named_in_needs_more_than_a_bare_file_name():
     assert named_in(issue, "examples/pylab/plot.py")
     assert named_in("see pylab/plot.py", "examples/pylab/plot.py")
     assert not named_in(issue, "doc/conf.py")  # "conf.py" alone is too common to count
+
+
+def test_text_file_becomes_windows_with_exact_lines():
+    text = "".join(f"line {n} of the user guide about groupby\n" for n in range(1, 201))
+    chunks = chunk_text_file(text.encode(), "doc/user-guide/groupby.md")
+    assert len(chunks) > 1
+    assert all(c.kind == "text" and c.name == "doc/user-guide/groupby.md" for c in chunks)
+    assert chunks[0].start_line == 1 and chunks[-1].end_line == 200
+    for c in chunks:  # exact line numbers: the window's first line is that line of the file
+        assert c.code.splitlines()[0] == f"line {c.start_line} of the user guide about groupby"
+    assert chunks[1].start_line < chunks[0].end_line  # windows overlap
+
+
+def test_short_empty_and_binary_text_files():
+    assert [c.code for c in chunk_file(b"[tool.ruff]\r\nline-length = 120\r\n", "pyproject.toml")] == [
+        "[tool.ruff]\nline-length = 120\n"
+    ]
+    assert chunk_file(b"  \n\n", "README.md") == []
+    assert chunk_file(b"\xff\xfe\x00bad", "notes.txt") == []
+
+
+def test_is_text_file():
+    assert is_text_file("doc/api.rst")
+    assert is_text_file(".github/workflows/test.yml")
+    assert is_text_file("pyproject.toml")
+    assert not is_text_file("doc/whats-new.rst")  # changelogs match every issue, never the fix
+    assert not is_text_file("CHANGELOG.md")
+    assert not is_text_file("docs/release-notes.md")
+    assert not is_text_file("data/table.json")
+    assert not is_text_file("pkg/core.py")
+
+
+def test_source_files_finds_code_docs_and_ci_but_not_other_hidden_folders(tmp_path):
+    files = {
+        "pkg/core.py": "x = 1\n",
+        "docs/guide.md": "# Guide\n",
+        "CHANGES.rst": "v1\n",
+        "logo.png": "",
+        ".github/workflows/test.yml": "on: push\n",
+        ".github/scripts/bump.py": "x = 1\n",  # .py in a hidden folder: not before, not now
+        ".venv/lib/site.cfg": "[x]\n",
+        ".codecov.yml": "coverage: {}\n",
+        "data/big.txt": "x" * (MAX_TEXT_BYTES + 1),
+    }
+    for rel_path, content in files.items():
+        (tmp_path / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel_path).write_text(content)
+    found = {p.relative_to(tmp_path).as_posix() for p in source_files(tmp_path)}
+    assert found == {"pkg/core.py", "docs/guide.md", ".github/workflows/test.yml", ".codecov.yml"}
+    assert [p.relative_to(tmp_path).as_posix() for p in python_files(tmp_path)] == ["pkg/core.py"]

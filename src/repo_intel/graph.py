@@ -91,7 +91,7 @@ def linked_files(chunks: list[Chunk], seeds: list[str], cache: LinkCache) -> set
     definitions: dict[str, set[str]] = defaultdict(set)  # function/class name -> files defining it
     for chunk in chunks:
         files[chunk.file_path].append(chunk)
-        if chunk.kind != "module":
+        if chunk.kind not in ("module", "text"):
             definitions[chunk.name.rpartition(".")[2]].add(chunk.file_path)
     module_files = {module_name(path): path for path in files}
 

@@ -1,12 +1,18 @@
 """The one search pipeline. The CLI, the MCP server (later) and the eval all call this,
 so the number we measure is the number users get.
 
-  index_repo(root)                -> every source chunk of a repo (test files skipped; only
-                                     files changed since the last run are parsed again)
-  Searcher(embedder).search(...)  -> the chunks that were searched + one score per chunk
+  index_repo(root)                -> every chunk of a repo: Python by its grammar, docs and configs
+                                     as text windows (test files skipped; only files changed
+                                     since the last run are parsed again)
+  Searcher(embedder).search(...)  -> the code chunks that were searched + one score per chunk
+  Searcher(embedder).search_docs(...) -> the same for docs and config files, ranked on their own
+
+Why two lists: ranked together with code, docs pushed code down (SWE-bench dev R@3 83% -> 63%:
+django's docs explain every feature in plain English, like a bug report does). Ranked apart,
+the code ranking is exactly what it was, and the docs list finds docs-only fixes too.
 
 What happens for one query (each step was measured on the dev split, see EXPERIMENTS.md):
-  1. Drop example/tutorial/doc scripts, unless the query names the file.   (Day 9)
+  1. Drop example/tutorial/doc .py scripts, unless the query names the file. (Day 9)
   2. Dense score: cosine similarity of chunk and query embeddings.          (Day 6)
   3. BM25 score: keyword match; a long chunk scores as its best window.     (Days 7, 9)
   4. Fuse the two rankings with Reciprocal Rank Fusion.                     (Day 7)
@@ -30,7 +36,7 @@ from repo_intel.chunker import (
     is_example_file,
     is_test_file,
     named_in,
-    python_files,
+    source_files,
     split_into_windows,
 )
 from repo_intel.embedder import Embedder, cache_root, chunk_text
@@ -42,7 +48,7 @@ METHODS = ("dense", "bm25", "hybrid")
 
 
 # Bump whenever chunking or the test-file rule changes: indexes saved by older code are then ignored.
-INDEX_VERSION = 2  # 2: @overload stubs skipped (Day 15)
+INDEX_VERSION = 3  # 2: @overload stubs skipped (Day 15). 3: docs and config files indexed as text
 
 
 @dataclass
@@ -54,7 +60,7 @@ class IndexStats:
 
 
 def index_repo(root: str | Path, index_dir: Path | None = None) -> list[Chunk]:
-    """Every source chunk under `root`, without test files (they are decoys for "where is the fix").
+    """Every chunk under `root` (code, docs, configs), without test files (they are decoys for "where is the fix").
     Only files that changed since the last run are parsed again (see update_index)."""
     chunks, stats = update_index(root, index_dir)
     logger.info("indexed %d files: %d unchanged, %d (re)chunked, %d removed",
@@ -76,7 +82,7 @@ def update_index(root: str | Path, index_dir: Path | None = None) -> tuple[list[
 
     files: dict[str, tuple[str, list[Chunk]]] = {}
     stats = IndexStats()
-    for path in python_files(root):
+    for path in source_files(root):
         rel_path = path.relative_to(root).as_posix()
         if is_test_file(rel_path):  # skip before parsing: django has ~2,000 test files
             continue
@@ -133,10 +139,20 @@ class Searcher:
         self._tokens: dict[int, tuple[Chunk, list[list[str]]]] = {}
 
     def search(self, chunks: list[Chunk], query: str) -> tuple[list[Chunk], np.ndarray]:
-        """Score every chunk for the query. Returns the chunks actually searched (examples
-        may be dropped) and one score per chunk, higher = more relevant."""
+        """Score every code chunk for the query (docs and configs are left to search_docs).
+        Returns the chunks actually searched (examples may be dropped) and one score per chunk,
+        higher = more relevant."""
+        chunks = [c for c in chunks if c.kind != "text"]
         if self.skip_examples:
             chunks = [c for c in chunks if not is_example_file(c.file_path) or named_in(query, c.file_path)]
+        return self._score(chunks, query)
+
+    def search_docs(self, chunks: list[Chunk], query: str) -> tuple[list[Chunk], np.ndarray]:
+        """Score only the docs and config chunks, against each other. Nothing is skipped here:
+        under doc/ they are real answers (29 changed files in 300 mined fixes)."""
+        return self._score([c for c in chunks if c.kind == "text"], query)
+
+    def _score(self, chunks: list[Chunk], query: str) -> tuple[list[Chunk], np.ndarray]:
         if not chunks:
             return [], np.array([])
         if self.method == "dense":

@@ -64,8 +64,14 @@ def rank_files(chunks: list[Chunk], scores: np.ndarray, k: int) -> list[FileHit]
     return sorted(best.values(), key=lambda hit: hit.score, reverse=True)[:k]
 
 
-def format_results(chunks: list[Chunk], scores: np.ndarray, k: int = 10) -> str:
-    """Search results as text for an LLM or an assistant: the top files, then the top functions."""
+DOC_FILES_SHOWN = 3  # a short hint list: docs/configs are part of ~1 in 5 real fixes, rarely the only part
+
+Docs = tuple[list[Chunk], np.ndarray]  # (doc chunks, their scores), from Searcher.search_docs
+
+
+def format_results(chunks: list[Chunk], scores: np.ndarray, k: int = 10, docs: Docs | None = None) -> str:
+    """Search results as text for an LLM or an assistant: the top files, then the top functions,
+    then the docs and config files that may need a change too."""
     lines = [f"Top {k} files:"]
     for rank, hit in enumerate(rank_files(chunks, scores, k), 1):
         c = hit.best_chunk
@@ -74,24 +80,37 @@ def format_results(chunks: list[Chunk], scores: np.ndarray, k: int = 10) -> str:
     for rank, hit in enumerate(rank_chunks(chunks, scores, k), 1):
         c = hit.chunk
         lines.append(f"{rank:>2}. {c.file_path}:{c.start_line}-{c.end_line}  {c.kind} {c.name}")
+    doc_hits = rank_files(*docs, DOC_FILES_SHOWN) if docs else []
+    if doc_hits:
+        lines.append("\nDocs and config files that may need a change too:")
+        for rank, hit in enumerate(doc_hits, 1):
+            c = hit.best_chunk
+            lines.append(f"{rank:>2}. {hit.file_path}  (best match: lines {c.start_line}-{c.end_line})")
     return "\n".join(lines)
 
 
-def format_triage(chunks: list[Chunk], scores: np.ndarray, k: int = 5, link: str | None = None) -> str:
+def format_triage(chunks: list[Chunk], scores: np.ndarray, k: int = 5, link: str | None = None,
+                  docs: Docs | None = None) -> str:
     """Search results as a Markdown comment for a new GitHub issue (the triage bot).
 
     `link`: "https://github.com/<owner>/<repo>/blob/<commit>", to turn each file into a link to
     the best-matching lines at the commit that was searched (so links don't drift as code changes).
     """
     lines = [("**Likely places to look** (found by [repo-intel](https://github.com/shubhutf/repo-intel), "
-             "keyword + meaning search over this repo's functions, no LLM):"), ""]
+             "keyword + meaning search over this repo's code and docs, no LLM):"), ""]
+
+    def where(hit: FileHit) -> str:
+        c = hit.best_chunk
+        return f"[`{hit.file_path}`]({link}/{hit.file_path}#L{c.start_line}-L{c.end_line})" if link else f"`{hit.file_path}`"
+
     for rank, hit in enumerate(rank_files(chunks, scores, k), 1):
         c = hit.best_chunk
-        where = f"`{hit.file_path}`"
-        if link:
-            where = f"[{where}]({link}/{hit.file_path}#L{c.start_line}-L{c.end_line})"
         what = "top-level code" if c.kind == "module" else f"`{c.name}`"  # a module chunk's name is the path
-        lines.append(f"{rank}. {where}: best match {what} (lines {c.start_line}-{c.end_line})")
+        lines.append(f"{rank}. {where(hit)}: best match {what} (lines {c.start_line}-{c.end_line})")
+    doc_hits = rank_files(*docs, DOC_FILES_SHOWN) if docs else []
+    if doc_hits:
+        lines += ["", "Docs and config files that may need a change too:"]
+        lines += [f"- {where(hit)} (lines {hit.best_chunk.start_line}-{hit.best_chunk.end_line})" for hit in doc_hits]
     lines += ["", ("<sub>A starting point, not an answer: on held-out SWE-bench Lite issues the right file "
               "was in the top 3 for 77% of issues. Test files are not searched.</sub>")]
     return "\n".join(lines)

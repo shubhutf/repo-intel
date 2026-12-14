@@ -7,8 +7,9 @@ Built for a slow, flaky connection:
   --filter=blob:none, so only its folder listing comes down, no file contents.
   Contents are fetched when the commit is checked out. A dropped connection only
   loses one small piece, which is retried.
-- Sparse checkout of *.py only: docs, images and data files are never downloaded.
-  The chunker only reads .py files, so search sees exactly the same code.
+- Sparse checkout of the file kinds the engine indexes (.py, plus docs and configs since
+  INDEX_VERSION 3): images and data files are never downloaded, and search sees exactly the
+  files a user's search would.
 - core.autocrlf=false: keep files byte-for-byte as in the repo (no Windows line-ending
   conversion), so chunk text, and therefore cache keys, are the same on any machine.
 
@@ -26,12 +27,14 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from repo_intel.chunker import TEXT_EXTENSIONS
 from repo_intel.evaluation import load_swebench
 
 REPOS_DIR = Path("data/repos")
 SPLIT_FILE = Path(__file__).parent / "swebench_lite_split.json"
 GSOC_SPLIT_FILE = Path(__file__).parent / "gsoc_split.json"  # written by mine_issues.py
 SPLITS = ("dev", "test", "gsoc")
+SPARSE_PATTERNS = ["*.py", *sorted(f"*{extension}" for extension in TEXT_EXTENSIONS)]
 
 
 def split_ids(split: str) -> set[str]:
@@ -91,6 +94,8 @@ def init_repo(repo: str) -> Path:
     """
     path = repo_dir(repo)
     if (path / ".git").exists():
+        # Repos set up when only .py was indexed get the new patterns; the next checkout downloads them.
+        with_retries(lambda: git("sparse-checkout", "set", "--no-cone", *SPARSE_PATTERNS, cwd=path), "sparse-checkout")
         return path
     temp = path.with_name(path.name + ".partial")  # renamed only when setup succeeded
     if temp.exists():
@@ -101,7 +106,7 @@ def init_repo(repo: str) -> Path:
     # Mark GitHub as a "promisor": missing file contents may be fetched from it on checkout.
     git("config", "remote.origin.promisor", "true", cwd=temp)
     git("config", "remote.origin.partialclonefilter", "blob:none", cwd=temp)
-    git("sparse-checkout", "set", "--no-cone", "*.py", cwd=temp)
+    git("sparse-checkout", "set", "--no-cone", *SPARSE_PATTERNS, cwd=temp)
     temp.rename(path)
     return path
 
@@ -115,7 +120,7 @@ def fetch_commit(path: Path, commit: str):
 
 
 def checkout(path: Path, commit: str):
-    """Switch to the commit. Git downloads the .py files it doesn't have yet, in one batch."""
+    """Switch to the commit. Git downloads the files it doesn't have yet, in one batch."""
     with_retries(lambda: git("checkout", "--quiet", "--detach", "--force", commit, cwd=path), f"checkout {commit[:10]}")
 
 

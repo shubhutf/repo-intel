@@ -137,3 +137,11 @@ def test_mcnemar_exact():
     assert mcnemar_exact(6, 3) == pytest.approx(0.5078125)  # the agent's file picks (Day 18)
     assert mcnemar_exact(15, 3) == pytest.approx(0.0075378, abs=1e-6)  # its function picks
     assert mcnemar_exact(3, 15) == mcnemar_exact(15, 3)  # two-sided
+
+
+def test_docs_edit_has_no_function_level_answer():
+    from repo_intel.chunker import chunk_text_file
+
+    patch = ("diff --git a/doc/io.md b/doc/io.md\n--- a/doc/io.md\n+++ b/doc/io.md\n"
+             "@@ -2 +2 @@\n-old line\n+new line\n")
+    assert gold_chunks(patch, chunk_text_file(b"# IO\nold line\n", "doc/io.md")) == []

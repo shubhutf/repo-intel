@@ -2,6 +2,34 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-14: Docs and config files indexed, as a separate list (INDEX_VERSION 3)
+
+Why: on the mined set, 31 of 300 fixes change only docs/CI/config files, which a `.py`-only index can never find (decision in the entry below).
+
+What: a plain-text chunker (`chunk_text_file`): `.md .rst .txt .toml .yml .yaml .cfg .ini` files cut into overlapping windows of ~400 tokens (the same window code BM25 already used), each window its own chunk with exact line numbers. Skipped: changelogs (same rule as the eval's gold answers), files over 300 KB, hidden folders other than `.github`/`.circleci`. Rejected: one chunk per file (the embedding model reads only its first 512 tokens), heading-aware splitting (a parser per format; only worth it if windows fall short). The eval checkouts now download these file kinds too; the old `.py`-only snapshots are kept in `data/cache/snapshots_v2_py_only`.
+
+Try 1, rejected: docs ranked together with code.
+
+| File R@3 | Mined set (300) | SWE-bench dev (117) |
+|---|---|---|
+| Production (code only) | 69.2% | 82.1% |
+| Docs ranked with code | 72.6% (+3.4, won 24 / lost 11) | **62.4% (−19.7, won 0 / lost 23, p < 0.001)** |
+
+On the mined set, docs-only fixes went from 0% to 58% R@3, but code-only fixes fell 83.1% → 78.2%. On SWE-bench, where every answer is code, docs were pure decoys: django's 30,000 doc windows explain each feature in plain English, the way a bug report does. Function level fell too (dev R@3 −11.6).
+
+Try 2, kept: two lists. `Searcher.search` ranks code exactly as before; `Searcher.search_docs` ranks docs/configs against each other only, and the CLI, the MCP server and the triage bot show its top 3 files after the code results. Nothing to tune (no weight between the two), so the mined set stays untouched by tuning. Eval: a code gold file counts by its rank in the code list, as before; a docs gold file counts if it is in the 3-file docs list (`run_eval.py --docs-list`). So "R@k" here means k code files + 3 docs files, what a user sees.
+
+| Mined set (300), file recall | R@1 | R@3 | R@5 | R@10 |
+|---|---|---|---|---|
+| Production (code only) | 54.9% | 69.2% | 71.9% | 76.2% |
+| **Code list + 3-file docs list** | **63.8%** | **78.1% [73.8, 82.3]** | **80.8%** | **85.0%** |
+
+Paired: **+8.9 points at every k, won 30 / lost 0, p < 0.001**. `.py`-only recall and function level are identical to production (80.3% R@3, 51.9% function R@3): the code ranking did not change. The docs list holds 56.4% [44.8, 68.1] of the 62 changed docs/config files.
+
+SWE-bench dev (117): **identical on every number** (file R@3 82.1%, function R@3 42.9%; 0 won, 0 lost), as it must be: its answers are all code, and the code list is unchanged.
+
+Not done: plan generation and the agent still see code only (a docs-only fix gets a code plan); docs inside folders like `tests/` stay skipped.
+
 ## 2026-12-13: Second eval set: 300 real fixes from xarray, mesa and networkx
 
 Why: SWE-bench Lite only has single-file fixes and strips every non-Python change, so it can't say whether the engine works on multi-file fixes or how much it loses by indexing only `.py` files. `eval/mine_issues.py` mines closed issues whose fix was one merged PR (GitHub's own issue-PR link, `closingIssuesReferences`): PRs opened since 2024 (after SWE-bench and the embedding model's training data), exactly one closing issue, issue opened before the PR, index at the merge commit's first parent, gold = that commit → merge diff without tests and changelogs. The 100 most recent per repo; repos: pydata/xarray, mesa/mesa (both GSoC/NumFOCUS orgs with a merged PR of mine), networkx/networkx. **Test-only: nothing is tuned on it.** Skipped while mining: 4 issues closed by several PRs, 3 issues opened after their PR, 6 PRs with no source change. The exact 300 issues are saved in `eval/gsoc_issues.parquet` (re-mining later would pick newer PRs).

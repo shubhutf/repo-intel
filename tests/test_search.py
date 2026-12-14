@@ -2,6 +2,7 @@ import numpy as np
 
 from repo_intel.chunker import Chunk
 from repo_intel.search import (
+    format_results,
     format_triage,
     ranks,
     reciprocal_rank_fusion,
@@ -97,3 +98,14 @@ def test_format_triage_lists_files_with_links_to_the_best_lines():
     assert "2. [`pkg/view.py`]" in comment
     assert "3." not in comment  # k files only
     assert "`pkg/save.py`: best match" in format_triage(chunks, scores, k=1)  # no link: plain path
+
+
+def test_docs_list_is_added_after_the_code_results():
+    code = [Chunk("pkg/io.py", "save", "function", 3, 9, "def save(): ...")]
+    docs = [Chunk("doc/io.md", "doc/io.md", "text", 1, 40, "Saving"), Chunk("pyproject.toml", "pyproject.toml", "text", 1, 5, "[x]")]
+    out = format_results(code, np.array([1.0]), 10, docs=(docs, np.array([0.2, 0.9])))
+    assert out.endswith("Docs and config files that may need a change too:\n"
+                        " 1. pyproject.toml  (best match: lines 1-5)\n 2. doc/io.md  (best match: lines 1-40)")
+    assert "Docs and config" not in format_results(code, np.array([1.0]), 10, docs=([], np.array([])))
+    comment = format_triage(code, np.array([1.0]), docs=(docs, np.array([0.2, 0.9])), link="https://x/blob/abc")
+    assert "- [`pyproject.toml`](https://x/blob/abc/pyproject.toml#L1-L5) (lines 1-5)" in comment

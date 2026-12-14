@@ -30,6 +30,8 @@ RETRIEVAL = {  # result file stem (without _<split>) -> label
     "hybrid": "Hybrid (BM25 + dense)",
     "hybrid+bm25win+noex": "Hybrid + BM25 windows + skip examples (production)",
     "hybrid+bm25win+noex@bge-small-repo-intel": "Production, fine-tuned bge-small",
+    "hybrid+bm25win+noex+text": "Production + docs/configs ranked together with code (rejected)",
+    "hybrid+bm25win+noex+docslist": "Production + separate docs/config list (top 3 docs shown)",
 }
 PLANS = {
     "plans_gemini-3.5-flash-lite": "One-shot plan, 1 chunk per file",
@@ -44,6 +46,8 @@ PAIRS = [  # (new, old): is new better than old, on the same issues?
     ("dense@bge-small-repo-intel", "dense"),
     ("hybrid+bm25win+noex@bge-small-repo-intel", "hybrid+bm25win+noex"),
     ("agent_gemini-3.5-flash-lite", "plans_gemini-3.5-flash-lite_3perfile"),
+    ("hybrid+bm25win+noex+text", "hybrid+bm25win+noex"),
+    ("hybrid+bm25win+noex+docslist", "hybrid+bm25win+noex"),
 ]
 
 
@@ -64,6 +68,9 @@ def metrics(record: dict, py_only: bool = False) -> dict[str, float]:
         if py_only and py_ranks:  # issues whose fix touches no .py file have no .py answer
             scores.update({f"file R@{k} .py only": sum(r is not None and r <= int(k) for r in py_ranks) / len(py_ranks)
                            for k in KS})
+        doc_gold = [f for f in record.get("gold_files", []) if not f.endswith(".py")]
+        if "doc_ranks" in record and doc_gold:  # docs list: is each gold docs/config file in its top 3?
+            scores["docs/config gold in docs list"] = sum(record["doc_ranks"].get(f, 99) <= 3 for f in doc_gold) / len(doc_gold)
         if record.get("function_recall") is not None:  # fixes that only add code have no function answer
             scores.update({f"function R@{k}": record["function_recall"][k] for k in KS})
         return scores

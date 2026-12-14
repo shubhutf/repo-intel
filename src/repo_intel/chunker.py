@@ -8,12 +8,15 @@ Chunk kinds:
               already live in their own "method" chunks, so we don't store them twice)
 - "module":   all top-level code that isn't a function or class
               (imports, constants, `if __name__ == "__main__":` ...), one per file
+- "text":     a window of a docs or config file (.md, .rst, .yml, .toml, ...): no grammar,
+              just overlapping pieces of ~400 tokens with exact line numbers
 """
 
 import ast
 import copy
 import logging
 import os
+import re
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +32,17 @@ FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 # (Django's test client and TestCase), which users can need to change.
 TEST_DIRS = {"tests", "testing"}
 TEST_FILE_NAMES = {"conftest.py", "tests.py"}
+
+# Docs and config files, chunked as plain text. In 300 real fixes from xarray, mesa and networkx,
+# 17.4% of the changed files were not .py, nearly all of these kinds. Not .json/.ipynb: mostly
+# data and notebook output (3 of the 300 fixes), and huge.
+TEXT_EXTENSIONS = {".md", ".rst", ".txt", ".toml", ".yml", ".yaml", ".cfg", ".ini"}
+# Hidden folders are skipped (.git, .venv, .tox...), except these: CI workflows are part of fixes.
+HIDDEN_DIRS_KEPT = {".github", ".circleci"}
+MAX_TEXT_BYTES = 300_000  # bigger "text" files are data dumps or word lists, not docs
+# Changelogs: nearly every PR adds a line to them, so they match every issue, but they never
+# say where the fix goes. The eval's gold answers drop them for the same reason.
+CHANGELOG = re.compile(r"whats[-_]?new|change[-_]?log|^changes|history|release[-_]?notes|/release/release_", re.IGNORECASE)
 
 
 @dataclass
@@ -64,7 +78,10 @@ def chunk_repo(root: str | Path) -> list[Chunk]:
 
 
 def chunk_file(data: bytes, file_path: str) -> list[Chunk]:
-    """Chunk one file from its raw bytes. A file that isn't valid Python gives no chunks (and a warning)."""
+    """Chunk one file from its raw bytes: Python by its grammar, anything else as text windows.
+    A .py file that isn't valid Python gives no chunks (and a warning)."""
+    if not file_path.endswith(".py"):
+        return chunk_text_file(data, file_path)
     try:
         # "-sig" strips a BOM if present; newlines normalized like Path.read_text does.
         source = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
@@ -73,6 +90,26 @@ def chunk_file(data: bytes, file_path: str) -> list[Chunk]:
         # ValueError: ast.parse rejects source containing null bytes.
         logger.warning("Skipping %s: %s", file_path, error)
         return []
+
+
+def chunk_text_file(data: bytes, file_path: str) -> list[Chunk]:
+    """A docs or config file as overlapping windows of whole lines (see split_into_windows).
+    Each window is its own chunk, so the embedding model reads all of the file, not only its
+    first 512 tokens. Not UTF-8 or empty: no chunks."""
+    try:
+        text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        logger.warning("Skipping %s: not UTF-8 text", file_path)
+        return []
+    if not text.strip():
+        return []
+    whole = Chunk(file_path, file_path, "text", 1, len(text.splitlines()), text)
+    return split_into_windows(whole)
+
+
+def is_text_file(file_path: str) -> bool:
+    """A docs or config file we index as text: a known extension, and not a changelog."""
+    return Path(file_path).suffix.lower() in TEXT_EXTENSIONS and not CHANGELOG.search(file_path)
 
 
 WINDOW_CHARS = 1600  # ~400 tokens: fits the embedding model's 512-token limit with room for path + name
@@ -87,13 +124,13 @@ def split_into_windows(chunk: Chunk, max_chars: int = WINDOW_CHARS, overlap_line
     the chunk's name and kind: search can score a chunk as its best window. A short chunk
     comes back unchanged, as a list of one.
 
-    Line numbers: exact for functions and methods. Class skeletons and module chunks are not
-    contiguous text in the file, so their windows keep the whole chunk's range.
+    Line numbers: exact for functions, methods and text. Class skeletons and module chunks are
+    not contiguous text in the file, so their windows keep the whole chunk's range.
     """
     if len(chunk.code) <= max_chars:
         return [chunk]
     lines = chunk.code.splitlines()
-    exact_lines = chunk.kind in ("function", "method")
+    exact_lines = chunk.kind in ("function", "method", "text")
     windows, start = [], 0
     while start < len(lines):
         end, size = start, 0
@@ -140,12 +177,24 @@ def named_in(text: str, file_path: str) -> bool:
 
 def python_files(root: Path):
     """Yield .py files under root in a stable order, without entering skipped folders."""
+    for path in source_files(root):
+        if path.suffix == ".py":
+            yield path
+
+
+def source_files(root: Path):
+    """Yield every file we index: .py files, plus docs and config files (is_text_file) up to
+    MAX_TEXT_BYTES. Stable order; skipped and hidden folders (except HIDDEN_DIRS_KEPT) are not entered."""
     for dirpath, dirnames, filenames in os.walk(root):
         # Editing dirnames in place tells os.walk not to descend into those folders.
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in SKIP_DIRS and (not d.startswith(".") or d in HIDDEN_DIRS_KEPT)
+        )
+        hidden = any(part.startswith(".") for part in Path(dirpath).relative_to(root).parts)
         for filename in sorted(filenames):
-            if filename.endswith(".py"):
-                yield Path(dirpath) / filename
+            path = Path(dirpath) / filename
+            if filename.endswith(".py") and not hidden or is_text_file(path.relative_to(root).as_posix()) and path.stat().st_size <= MAX_TEXT_BYTES:
+                yield path
 
 
 def _collect(nodes: list[ast.stmt], lines: list[str], file_path: str, parent: str, chunks: list[Chunk]):

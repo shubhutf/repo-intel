@@ -88,6 +88,28 @@ def test_examples_are_skipped_unless_the_query_names_them(tmp_path):
     assert [c.name for c in searched] == ["save_file", "load_file", "main"]
 
 
+def test_code_and_docs_are_ranked_apart(tmp_path):
+    docs = Chunk("doc/user-guide/io.md", "doc/user-guide/io.md", "text", 1, 2, "Saving files\nUse save save save")
+    s = Searcher(Embedder(cache_dir=tmp_path, model=FakeModel()))
+    searched, scores = s.search([*CHUNKS, docs], "saving a file crashes")
+    assert [c.name for c in searched] == ["save_file", "load_file"]  # docs never push code down
+    assert len(scores) == 2
+    # The docs list: doc/ is not skipped here (docs there are real answers), and no code comes in.
+    searched, scores = s.search_docs([*CHUNKS, docs], "saving a file crashes")
+    assert [c.name for c in searched] == ["doc/user-guide/io.md"] and len(scores) == 1
+    assert len(s.search_docs(CHUNKS, "saving")[0]) == 0  # a repo without docs: an empty list
+
+
+def test_index_repo_includes_docs_and_configs(tmp_path):
+    repo = tmp_path / "repo"
+    make_repo(repo, {"pkg/core.py": "def run():\n    pass\n", "docs/guide.md": "# Guide\n", "pyproject.toml": "[x]\n",
+                     "doc/whats-new.rst": "v1\n", "tests/data.txt": "x\n"})
+    chunks = index_repo(repo, index_dir=tmp_path / "index")
+    assert {(c.file_path, c.kind) for c in chunks} == {
+        ("pkg/core.py", "function"), ("docs/guide.md", "text"), ("pyproject.toml", "text")
+    }
+
+
 def test_hybrid_is_the_fusion_of_dense_and_bm25(tmp_path):
     s = Searcher(Embedder(cache_dir=tmp_path, model=FakeModel()))
     searched, scores = s.search(CHUNKS, "save_file breaks")

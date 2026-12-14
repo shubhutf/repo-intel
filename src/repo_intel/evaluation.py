@@ -86,6 +86,8 @@ def gold_chunks(patch: str, chunks: list[Chunk]) -> list[Chunk]:
 
     found = []
     for file, positions in changed_positions(patch).items():
+        if not file.endswith(".py"):
+            continue  # function level is about code: a docs or config edit has no function to find
         for position in positions:
             first, last = math.floor(position), math.ceil(position)  # equal for a whole line
             containers = [

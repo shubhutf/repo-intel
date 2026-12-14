@@ -86,8 +86,10 @@ class RepoIntel:
         logger.info("model loaded in %.1fs", time.perf_counter() - start)
 
     def search_code(self, repo_path: str, query: str, k: int = 10) -> str:
-        _, searched, scores = self._search(repo_path, query)
-        return format_results(searched, scores, k)
+        chunks, searched, scores = self._search(repo_path, query)
+        with self._lock:
+            docs = self._get_searcher().search_docs(chunks, query)
+        return format_results(searched, scores, k, docs)
 
     def plan_for_issue(self, repo_path: str, issue: str, agent: bool = False) -> str:
         try:  # cheap checks first, like the CLI: a bad link fails in a second, not after indexing
@@ -116,7 +118,7 @@ class RepoIntel:
         with self._lock:
             self._check_job(key, root.name)  # again: another call may have started a job while we waited
             chunks = index_repo(root, self.index_dir)
-            if not chunks:
+            if not any(c.kind != "text" for c in chunks):  # docs alone: nothing to rank as code
                 raise ToolError(f"No Python source files found under {root} (test files are skipped).")
             embedder = self._get_searcher().embedder
             new = [c for c in chunks if not embedder.count_cached([c])]
