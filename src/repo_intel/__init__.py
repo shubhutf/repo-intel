@@ -70,7 +70,7 @@ def plan(chunks, issue, client, agent_repo=None):
         return
     searched, scores = searcher.search(chunks, issue)
     start = time.perf_counter()
-    result = generate_plan(client, issue, searched, scores)
+    result = generate_plan(client, issue, searched, scores, docs=searcher.search_docs(chunks, issue))
     print(format_plan(result, chunks))
     print(f"\n({len(result.context)} snippets from search shown to {client.config.model}, "
           f"plan in {time.perf_counter() - start:.1f}s)")

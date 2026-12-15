@@ -101,6 +101,8 @@ SWE-bench Lite only has single-file fixes and drops non-Python changes. `eval/mi
 
 On `.py` files the SWE-bench result holds on new, unseen fixes (R@3 80% vs 77%; +24.7 points over the baseline, p < 0.001). Docs and config files are now indexed too, but as their own short list: ranked together with code they pushed the right code file down (SWE-bench dev R@3 82% → 62%). As a separate list they add +8.9 points on this set (30 issues won, 0 lost) and leave the code ranking exactly as it was. Multi-file fixes are still harder (R@3 44% vs 79% for single-file). Details in `EXPERIMENTS.md`.
 
+The LLM plan sees the docs list too (one passage per docs file, after the code). On these 300 fixes its first file is right **83.3% vs 77.3%** without it (+6.0 points [+2.7, +9.7], 24 won and 6 lost, p = 0.001); for fixes that change a docs file it names that file 19 times instead of 3. SWE-bench dev is unchanged within noise (82.1% → 81.2%, 1 won and 2 lost).
+
 ## Status
 
 Done:
@@ -111,7 +113,7 @@ Done:
 - **GitHub issue bot** (`action.yml`): comments the likely files on each new issue, search only (see below).
 - **Agent** loop with 4 tools, measured against one-shot (above), opt-in from the CLI (`--agent`) and the MCP server (`plan_for_issue(..., agent=true)`).
 
-Next: let plan generation see the docs list too (a docs-only fix still gets a code-only plan).
+Next: measure the agent with the docs list (it already gets it; ~3 days of free LLM quota for 300 issues).
 
 Limits: code search is Python-only (docs and configs get their own short list); multi-file fixes are found only partly (all files in the top 10 for 37% of them). Dev numbers were used for tuning; quote the test and mined-set numbers.
 

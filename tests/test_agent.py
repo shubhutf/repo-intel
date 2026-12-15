@@ -29,6 +29,7 @@ def repo(tmp_path):
         "def save_file(path):\n    write(path)\n\n\ndef write(path):\n    open(path, 'w')\n"
     )
     (root / "pkg" / "cli.py").write_text("from pkg.storage import save_file\n\n\ndef main():\n    save_file('x')\n")
+    (root / "README.md").write_text("# pkg\nCall save_file(path) to save a file.\n")
     return root
 
 
@@ -90,8 +91,19 @@ def test_find_references_lists_callers_not_the_definition(tools):
     assert tools.find_references("nothing_uses_this") == "No uses of 'nothing_uses_this' found."
 
 
+def test_find_references_skips_docs(tools):
+    assert "README.md" not in tools.find_references("save_file")  # the README mentions it, but it is not a caller
+
+
+def test_the_agent_starts_from_the_code_and_the_docs_list(tools):
+    seen = []
+    run_agent(scripted_llm([{"role": "assistant", "content": json.dumps(PLAN)}], seen), "Saving a file fails", tools)
+    first_question = seen[0]["messages"][1]["content"]
+    assert "## Docs and config files found by search" in first_question and "README.md" in first_question
+
+
 def test_list_directory(tools):
-    assert tools.list_directory("") == "pkg/"
+    assert tools.list_directory("") == "README.md\npkg/"
     assert tools.list_directory("pkg") == "cli.py\nstorage.py"
     assert tools.list_directory("nope").startswith("Error")
 

@@ -4,6 +4,11 @@ Search finds the evidence (the top files and their best functions); the LLM only
 reads that evidence and writes the plan. Then we check the plan against the index:
 every file and function the LLM names must really exist, so made-up names are
 caught instead of shown to the user as facts.
+
+Docs and config files come as a separate short list (Searcher.search_docs): the best
+window of each of the top 3 docs files is shown after the code, and the LLM may add
+one to the plan when the fix must change it too (e.g. the docs describe the behaviour
+being fixed). It is never ranked against the code, as in search (EXPERIMENTS 2026-12-14).
 """
 
 import json
@@ -13,7 +18,7 @@ import numpy as np
 
 from repo_intel.chunker import Chunk
 from repo_intel.llm import LLMClient, LLMError
-from repo_intel.search import rank_files
+from repo_intel.search import DOC_FILES_SHOWN, Docs, rank_files
 
 CONTEXT_FILES = 10  # the top 10 files: where search finds the gold file ~90% of the time (dev)
 CHUNKS_PER_FILE = 3  # Day 12 (dev): the real function is shown 38% -> 67% of the time vs 1 per file
@@ -29,6 +34,9 @@ Rules:
 - Order files from most to least likely to need a change. Usually 1-2 files are enough.
 - Name functions exactly as in the snippet headers (e.g. "QuerySet.filter").
 - Steps must be concrete: say what to change and where, not "handle the edge case".
+- Docs and config snippets (if any) come after the code. Add such a file only if the fix must
+  change it too (it documents the behaviour you change, or lists a setting you add), after the
+  code files, with "functions": [].
 
 Reply with JSON only, in this shape:
 {
@@ -87,20 +95,38 @@ def select_context(
     return [chunks[i] for path in top_files for i in by_file[path]]
 
 
+def select_doc_context(docs: Docs | None) -> list[Chunk]:
+    """The best window of each of the top docs/config files (the list search shows), or nothing."""
+    if docs is None or not docs[0]:
+        return []
+    return select_context(*docs, n_files=DOC_FILES_SHOWN, per_file=1)
+
+
 def build_messages(issue: str, context: list[Chunk]) -> list[dict]:
-    """The conversation we send: the rules, then the issue and the numbered snippets."""
-    snippets = []
-    for i, chunk in enumerate(context, 1):
-        code = chunk.code
-        if len(code) > MAX_CHUNK_CHARS:
-            code = code[:MAX_CHUNK_CHARS] + "\n# ... (truncated)"
-        header = f"[{i}] {chunk.file_path} :: {chunk.name} ({chunk.kind}, lines {chunk.start_line}-{chunk.end_line})"
-        snippets.append(f"{header}\n```python\n{code}\n```")
-    user = (
-        f"## Issue\n{issue[:MAX_ISSUE_CHARS]}\n\n"
-        f"## Code snippets found by search\n\n" + "\n\n".join(snippets)
-    )
+    """The conversation we send: the rules, then the issue and the numbered snippets
+    (code first; docs and config files, if any, in a section of their own after it)."""
+    code = [chunk for chunk in context if chunk.kind != "text"]
+    docs = [chunk for chunk in context if chunk.kind == "text"]
+    user = f"## Issue\n{issue[:MAX_ISSUE_CHARS]}\n\n## Code snippets found by search\n\n" + _snippets(code, 1)
+    if docs:
+        user += "\n\n## Docs and config files found by search\n\n" + _snippets(docs, len(code) + 1)
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _snippets(chunks: list[Chunk], first: int) -> str:
+    snippets = []
+    for i, chunk in enumerate(chunks, first):
+        text = chunk.code
+        if len(text) > MAX_CHUNK_CHARS:
+            text = text[:MAX_CHUNK_CHARS] + "\n... (truncated)"
+        if chunk.kind == "text":
+            header = f"[{i}] {chunk.file_path} (lines {chunk.start_line}-{chunk.end_line})"
+            fence = ""
+        else:
+            header = f"[{i}] {chunk.file_path} :: {chunk.name} ({chunk.kind}, lines {chunk.start_line}-{chunk.end_line})"
+            fence = "python"
+        snippets.append(f"{header}\n```{fence}\n{text}\n```")
+    return "\n\n".join(snippets)
 
 
 def parse_plan(reply: str) -> dict:
@@ -191,13 +217,14 @@ def format_plan(plan: Plan, chunks: list[Chunk]) -> str:
 
 
 def generate_plan(
-    client: LLMClient, issue: str, chunks: list[Chunk], scores: np.ndarray, per_file: int = CHUNKS_PER_FILE
+    client: LLMClient, issue: str, chunks: list[Chunk], scores: np.ndarray, per_file: int = CHUNKS_PER_FILE,
+    docs: Docs | None = None,
 ) -> Plan:
-    """Search results in, checked plan out."""
-    context = select_context(chunks, scores, per_file=per_file)
+    """Search results in, checked plan out. `docs`: Searcher.search_docs's list, shown after the code."""
+    context = select_context(chunks, scores, per_file=per_file) + select_doc_context(docs)
     messages = build_messages(issue, context)
     try:
         data = parse_plan(client.chat(messages, json_mode=True))
     except LLMError:  # broken JSON (1 in 117 on dev, a second try worked): ask once more
         data = parse_plan(client.chat(messages, json_mode=True))
-    return check_plan(data, chunks, context)
+    return check_plan(data, chunks + (docs[0] if docs else []), context)

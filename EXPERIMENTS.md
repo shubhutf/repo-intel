@@ -2,6 +2,32 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-15: Plans see the docs list too
+
+Why: since INDEX_VERSION 3 search shows a separate list of 3 docs/config files, but the LLM plan still saw code only, so a fix that changes a doc page always got a code-only plan.
+
+What: after the code snippets, the plan prompt gets a section of its own with the best window of each of the top 3 docs/config files (the same list search shows). The rules say: add such a file only if the fix must change it too, after the code files, with no functions. The agent starts from the same prompt, so it gets the section too; its `find_references` tool now skips docs (a README mentioning a name is not a caller). The hallucination check knows the docs files, so a docs file the LLM was shown is not flagged. Options: one window per docs file (chosen: docs are a hint, and the prompt stays ~same size); three per file like code (rejected: +6 snippets of prose per plan for a list that is right 1 time in 5); file names only (rejected: the LLM can't judge a page it can't read). Nothing tuned: the prompt was written once, before any run.
+
+Run: Gemini 3.5 Flash Lite, one-shot plan (3 chunks per code file), each issue planned with and without the docs section. Mined set (300) run over two days of free quota (the same model both days); no issue failed.
+
+| Mined set, 300 issues | Without docs | With docs list | Won / lost | Paired test |
+|---|---|---|---|---|
+| LLM's first file is right | 77.3% | **83.3%** | 24 / 6 | +6.0 [+2.7, +9.7], p = 0.001 |
+| LLM names a right file | 78.3% | **85.0%** | 24 / 4 | +6.7 [+3.3, +10.0], p < 0.001 |
+| First function right (264 that edit code) | 65.5% | 66.7% | 12 / 9 | p = 0.66, no change |
+| Plans with a made-up name | 6 | 3 | | |
+
+- The 62 fixes that change a docs/config file: the plan names it 3 → 19 times. The right doc was among the 3 shown 39 times, so the LLM picks it in about half of the cases it can.
+- The 31 fixes that change only docs/configs: first file right 3 → 16.
+- Fixes that change only code (238): first file right 86.6% → 89.5%; the docs section did not distract the LLM from the code.
+- 27 of 300 plans name a docs file; 8 of those name a doc the real fix did not change (a hint to check, not a wrong code answer: docs are listed after code).
+
+SWE-bench dev (117, no docs in any fix), the no-harm check against the Day 12 run: first file right 82.1% → 81.2% (1 won, 2 lost, p = 1.0), first function right 58.0% → 59.8%; 1 plan of 117 names a docs file; 0 made-up names either way. Of the 3 changes, 1 plan came back with no file at all and 1 swapped to another polys file; the snippets were identical, so this is the LLM's run-to-run noise (temperature 0 is not fully repeatable), not the docs.
+
+Not measured: the agent with docs (about 4 LLM calls per issue, so 300 issues are ~3 days of free quota). It uses the same prompt and the same check.
+
+Results: `eval/results/plans_gemini-3.5-flash-lite_3perfile{,+docslist}_{gsoc,dev}.jsonl`; script: `eval/run_plan_eval.py --docs-list` (now also takes the `gsoc` split).
+
 ## 2026-12-14: Docs and config files indexed, as a separate list (INDEX_VERSION 3)
 
 Why: on the mined set, 31 of 300 fixes change only docs/CI/config files, which a `.py`-only index can never find (decision in the entry below).

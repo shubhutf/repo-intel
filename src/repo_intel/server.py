@@ -98,12 +98,14 @@ class RepoIntel:
         except (IssueError, LLMError) as error:
             raise ToolError(str(error)) from error
         chunks, searched, scores = self._search(repo_path, issue_text)
+        with self._lock:
+            docs = self._get_searcher().search_docs(chunks, issue_text)
         try:  # outside the lock: the LLM call is slow but touches none of the shared caches
             if agent:  # its searches take the lock one at a time (LockedSearcher), its LLM calls don't
                 tools = AgentTools(FolderFiles(repo_path), chunks, LockedSearcher(self._get_searcher(), self._lock))
                 result = run_agent(client, issue_text, tools)
                 return format_plan(result.plan, chunks) + "\n\n" + format_steps(result)
-            plan = generate_plan(client, issue_text, searched, scores)
+            plan = generate_plan(client, issue_text, searched, scores, docs=docs)
         except LLMError as error:
             raise ToolError(f"The LLM call failed: {error}") from error
         return format_plan(plan, chunks)
@@ -186,6 +188,10 @@ class LockedSearcher:
     def search(self, chunks, query):
         with self.lock:
             return self.searcher.search(chunks, query)
+
+    def search_docs(self, chunks, query):
+        with self.lock:
+            return self.searcher.search_docs(chunks, query)
 
 
 state = RepoIntel()

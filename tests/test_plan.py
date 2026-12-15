@@ -8,7 +8,15 @@ import pytest
 
 from repo_intel.chunker import Chunk
 from repo_intel.llm import LLMClient, LLMConfig, LLMError
-from repo_intel.plan import build_messages, check_plan, format_plan, generate_plan, parse_plan, select_context
+from repo_intel.plan import (
+    build_messages,
+    check_plan,
+    format_plan,
+    generate_plan,
+    parse_plan,
+    select_context,
+    select_doc_context,
+)
 
 
 def chunk(path, name, code="pass", kind="function"):
@@ -134,3 +142,41 @@ def test_generate_plan_asks_again_once_after_broken_json():
     client = LLMClient(LLMConfig("https://llm.example/", "m", "k"), transport=httpx.MockTransport(handler))
     plan = generate_plan(client, "issue", CHUNKS, np.array([0.1, 0.2, 0.9, 0.3]))
     assert plan.summary == "s"
+
+
+DOCS = [
+    Chunk("docs/filters.rst", "docs/filters.rst", "text", 1, 40, "Filtering\n=========\nNone values are skipped."),
+    Chunk("docs/filters.rst", "docs/filters.rst", "text", 36, 80, "Excluding works the same way."),
+    Chunk("setup.cfg", "setup.cfg", "text", 1, 5, "[metadata]\nname = app"),
+]
+
+
+def test_doc_context_is_one_window_per_top_docs_file():
+    context = select_doc_context((DOCS, np.array([0.9, 0.95, 0.1])))
+    assert [(c.file_path, c.start_line) for c in context] == [("docs/filters.rst", 36), ("setup.cfg", 1)]
+    assert select_doc_context(None) == [] and select_doc_context(([], np.array([]))) == []
+
+
+def test_docs_come_after_the_code_in_a_section_of_their_own():
+    _, user = build_messages("Filtering crashes on None", [CHUNKS[0], DOCS[0]])
+    code_part, docs_part = user["content"].split("## Docs and config files found by search")
+    assert "[1] app/query.py :: QuerySet.filter" in code_part and "docs/filters.rst" not in code_part
+    assert "[2] docs/filters.rst (lines 1-40)\n```\nFiltering" in docs_part  # no "python" fence on docs
+    _, no_docs = build_messages("issue", [CHUNKS[0]])
+    assert "Docs and config" not in no_docs["content"]
+
+
+def test_a_plan_may_name_a_docs_file_it_was_shown():
+    answer = {"summary": "s", "steps": [], "files": [
+        {"path": "app/query.py", "functions": ["QuerySet.filter"], "reason": "r"},
+        {"path": "docs/filters.rst", "functions": [], "reason": "documents the None rule"}]}
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    client = LLMClient(LLMConfig("https://llm.example/", "m", "k"), transport=httpx.MockTransport(handler))
+    plan = generate_plan(client, "None breaks filter", CHUNKS, np.array([0.9, 0.2, 0.1, 0.3]),
+                         docs=(DOCS, np.array([0.9, 0.5, 0.1])))
+    assert [f.path for f in plan.files] == ["app/query.py", "docs/filters.rst"]
+    assert plan.hallucinations == []  # the docs file is known, not flagged as made up
+    assert [c.file_path for c in plan.context][-2:] == ["docs/filters.rst", "setup.cfg"]

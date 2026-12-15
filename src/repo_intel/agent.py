@@ -25,7 +25,7 @@ import numpy as np
 from repo_intel.chunker import SKIP_DIRS, Chunk
 from repo_intel.engine import Searcher
 from repo_intel.llm import LLMClient, LLMError
-from repo_intel.plan import Plan, build_messages, check_plan, parse_plan, select_context
+from repo_intel.plan import Plan, build_messages, check_plan, parse_plan, select_context, select_doc_context
 from repo_intel.search import format_results
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,8 @@ needs to change, answer right away. If not, explore the repository with tools:
 - find_references: where a function or class name is used (follow calls up or down).
 - list_directory: see what a folder contains.
 Test files are not indexed: do not look for tests, find the code that needs fixing.
+Docs and config snippets (if any) come after the code: add such a file to your answer only if the
+fix must change it too (with "functions": []), after the code files.
 The place where a bug shows up is often not where it is caused: follow the calls.
 Every tool step costs time and you have a limited number (shown after each result).
 Answer as soon as you have read the code you would change.
@@ -181,7 +183,7 @@ class AgentTools:
         pattern = re.compile(rf"\b{re.escape(short)}\b")
         hits = []
         for chunk in self.chunks:
-            if chunk.kind == "class" or chunk.name.split(".")[-1] == short:  # skip skeletons and the definition itself
+            if chunk.kind in ("class", "text") or chunk.name.split(".")[-1] == short:  # skip skeletons, docs and the definition itself
                 continue
             line = next((line.strip() for line in chunk.code.splitlines() if pattern.search(line)), None)
             if line is not None:
@@ -221,7 +223,7 @@ def run_agent(client: LLMClient, issue: str, tools: AgentTools, max_steps: int =
     # the same plan.py functions. If that is enough, the agent answers in one call, like one-shot;
     # it only explores when it isn't. (Day 16, starting from the issue alone: every run used all steps.)
     searched, scores = tools.searcher.search(tools.chunks, issue)
-    context = select_context(searched, scores)
+    context = select_context(searched, scores) + select_doc_context(tools.searcher.search_docs(tools.chunks, issue))
     tools.seen_files.update(chunk.file_path for chunk in context)
     one_shot_question = build_messages(issue, context)[1]["content"]
     messages = [{"role": "system", "content": AGENT_PROMPT}, {"role": "user", "content": one_shot_question}]
