@@ -32,14 +32,14 @@ from repo_intel.evaluation import load_swebench
 
 REPOS_DIR = Path("data/repos")
 SPLIT_FILE = Path(__file__).parent / "swebench_lite_split.json"
-GSOC_SPLIT_FILE = Path(__file__).parent / "gsoc_split.json"  # written by mine_issues.py
-SPLITS = ("dev", "test", "gsoc")
+MINED_SPLITS = ("gsoc", "multidev")  # each in its own <name>_split.json, written by mine_issues.py
+SPLITS = ("dev", "test", *MINED_SPLITS)
 SPARSE_PATTERNS = ["*.py", *sorted(f"*{extension}" for extension in TEXT_EXTENSIONS)]
 
 
 def split_ids(split: str) -> set[str]:
-    """Instance ids of a split: dev/test of SWE-bench Lite, or "gsoc", the set mined from real repos."""
-    file = GSOC_SPLIT_FILE if split == "gsoc" else SPLIT_FILE
+    """Instance ids of a split: dev/test of SWE-bench Lite, or a set mined from real repos."""
+    file = Path(__file__).parent / f"{split}_split.json" if split in MINED_SPLITS else SPLIT_FILE
     return set(json.loads(file.read_text())[split])
 
 

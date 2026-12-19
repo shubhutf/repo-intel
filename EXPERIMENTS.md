@@ -2,6 +2,27 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-19: A tuning set for multi-file fixes, and its baseline
+
+Why: search usually finds one file of a multi-file fix and misses the others. Ideas against that need a set to tune on: SWE-bench Lite has only single-file fixes, and the gsoc set (87 multi-file fixes) is test-only.
+
+What: `multidev`, 180 real fixes, the 30 most recent from each of dask, geopandas, panel, pydantic, pymc and statsmodels (no repo shared with gsoc or SWE-bench Lite). Same mining rules as gsoc, plus: the fix changes 2-10 existing files, at least 2 of them of a kind the engine indexes. Half the fixes (92) change exactly 2 files.
+
+A first version was rejected before any scoring. Looking through it showed ~15 fixes whose "answer" was a release note our changelog rule misses (e.g. `docs/source/release/versionN.rst`), 22 with fewer than 2 indexable files (mostly pydantic's Rust code), and 13 refactors of over 10 files. The rules above come from that.
+
+Baseline (production search, k code files + the 3-file docs list):
+
+| Multi-file fixes | All files found | At least one found | Mean file recall |
+|---|---|---|---|
+| multidev (180), top 3 | 18.3% | 78.9% | 46.9% |
+| multidev, top 5 | 26.7% | 83.9% | 53.6% |
+| multidev, top 10 | **39.4%** | 87.2% | 63.9% |
+| gsoc multi-file (87), top 10 | 51.7% | 93.1% | 72.4% |
+
+Not comparable to the SWE-bench numbers (single-file fixes). Reading: search nearly always gets a foot in the door, but in 86 of the 180 fixes the top 10 has some of the files and not all. That is the room for an idea that goes from a found file to its partners; in 23 fixes no right file is found, so there is nothing to start from. Of the 229 files missed at top 10 (of 544), 105 are docs/config files outside the 3 shown, 95 are Python files (59 of them at ranks 11-30), and 29 are of a kind we don't index.
+
+Results: `eval/results/hybrid+bm25win+noex+docslist_multidev.jsonl`.
+
 ## 2026-12-15: Plans see the docs list too
 
 Why: since INDEX_VERSION 3 search shows a separate list of 3 docs/config files, but the LLM plan still saw code only, so a fix that changes a doc page always got a code-only plan.

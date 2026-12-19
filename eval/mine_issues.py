@@ -1,6 +1,9 @@
-"""Build a second eval set from real repos: closed issues whose fix was one merged PR.
+"""Build an eval set from real repos: closed issues whose fix was one merged PR.
 
-Usage:  uv run python eval/mine_issues.py pydata/xarray mesa/mesa networkx/networkx
+Usage:
+  uv run python eval/mine_issues.py gsoc pydata/xarray mesa/mesa networkx/networkx
+  uv run python eval/mine_issues.py multidev dask/dask geopandas/geopandas holoviz/panel pydantic/pydantic \
+      pymc-devs/pymc statsmodels/statsmodels --min-files 2 --max-files 10 --max-per-repo 30
 
 Needs GITHUB_TOKEN in .env (a fine-grained token with read-only access to public repos):
 GitHub's GraphQL API, which knows which issues a PR closes, only works with a token.
@@ -20,16 +23,25 @@ Rules (each one guards against a wrong or leaked answer):
   gold patch is exactly the diff from there to the merge commit.
 - Test files are dropped from the gold patch (kept in test_patch), as in SWE-bench.
 - Changelog files (whats-new.rst, HISTORY.md, ...) are dropped and counted: nearly every PR
-  touches them, and they say nothing about where the fix goes.
+  touches them, and they say nothing about where the fix goes. Generated files (lock files,
+  bundled dist/ folders) are dropped for the same reason: nobody edits them by hand.
 
-Output: eval/gsoc_issues.parquet (same columns as SWE-bench, so the whole eval harness
-reads it) and eval/gsoc_split.json, which puts every instance in the "gsoc" split. Both are
-committed: re-mining later would pick newer PRs, so the saved file pins the exact set.
-The set is for testing only: never tune anything on it.
+Output: eval/<name>_issues.parquet (same columns as SWE-bench, so the whole eval harness
+reads it) and eval/<name>_split.json, which puts every instance in the <name> split. Both are
+committed: re-mining later would pick newer PRs, so the saved file pins the exact set, and
+the script refuses to overwrite one.
+
+Two sets:
+- gsoc: for testing only, never tune anything on it.
+- multidev: fixes that change 2-10 existing files, at least 2 of them of a kind the engine
+  indexes (not e.g. Rust), from other repos than gsoc and SWE-bench Lite. This is the one to
+  tune multi-file ideas on. Over 10 files is a refactor, and can't fit in a top 10.
 """
 
+import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -37,13 +49,13 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from repo_intel.chunker import CHANGELOG, is_test_file
-from repo_intel.evaluation import DIFF_HEADER
+from repo_intel.chunker import CHANGELOG, is_test_file, is_text_file
+from repo_intel.evaluation import DIFF_HEADER, parse_changed_files
 
-OUT_FILE = Path(__file__).parent / "gsoc_issues.parquet"
-SPLIT_FILE = Path(__file__).parent / "gsoc_split.json"
 SINCE = "2024-01-01"
-MAX_PER_REPO = 100  # most recent first; enough for a per-repo number with a usable interval
+# Release notes the engine's CHANGELOG pattern misses (statsmodels, panel), and generated files.
+# Neither occurs in the gsoc set, which was mined before this pattern existed.
+NOT_THE_FIX = re.compile(r"/release/version|(^|/)releases\.md$|upcoming_changes/|\.lock$|/dist/")
 
 PRS_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
@@ -110,10 +122,12 @@ def split_diff(diff: str) -> list[tuple[str, str]]:
 
 
 def is_changelog(path: str) -> bool:
-    return not path.endswith(".py") and bool(CHANGELOG.search(path))
+    return not path.endswith(".py") and bool(CHANGELOG.search(path) or NOT_THE_FIX.search(path))
 
 
-def mine_repo(client: httpx.Client, repo: str) -> list[dict]:
+def mine_repo(client: httpx.Client, repo: str, max_rows: int = 100, min_files: int = 1,
+              max_files: int | None = None) -> list[dict]:
+    """The repo's most recent fixes, at most max_rows, with min_files to max_files existing files changed."""
     candidates, closers = [], {}  # closers: issue number -> how many merged PRs close it
     for pr in merged_prs(client, repo):
         issues = [i for i in pr["closingIssuesReferences"]["nodes"] if i["repository"]["nameWithOwner"] == repo]
@@ -124,9 +138,9 @@ def mine_repo(client: httpx.Client, repo: str) -> list[dict]:
     print(f"[{repo}] {len(candidates)} merged PRs since {SINCE} close exactly one issue", flush=True)
 
     rows, skipped = [], {"issue closed by several PRs": 0, "issue opened after the PR": 0,
-                         "empty issue text": 0, "no source change": 0}
+                         "empty issue text": 0, "no source change": 0, "too few files": 0, "too many files": 0}
     for pr, issue in candidates:
-        if len(rows) == MAX_PER_REPO:
+        if len(rows) == max_rows:
             break
         if closers[issue["number"]] > 1:
             skipped["issue closed by several PRs"] += 1
@@ -152,6 +166,14 @@ def mine_repo(client: httpx.Client, repo: str) -> list[dict]:
         if not source:
             skipped["no source change"] += 1
             continue
+        changed, _ = parse_changed_files("".join(source))  # new files don't count: search can't find them
+        searchable = [f for f in changed if f.endswith(".py") or is_text_file(f)]
+        if min_files > 1 and len(searchable) < min_files:
+            skipped["too few files"] += 1
+            continue
+        if max_files and len(changed) > max_files:
+            skipped["too many files"] += 1
+            continue
         rows.append({
             "instance_id": f"{repo.replace('/', '__')}-{pr['number']}",
             "repo": repo,
@@ -169,7 +191,18 @@ def mine_repo(client: httpx.Client, repo: str) -> list[dict]:
 
 
 def main():
-    repos = sys.argv[1:]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("name", help="name of the set, e.g. gsoc: also its split name")
+    parser.add_argument("repos", nargs="+", help="GitHub repos, e.g. dask/dask")
+    parser.add_argument("--min-files", type=int, default=1, help="keep fixes that change at least this many existing files the engine indexes")
+    parser.add_argument("--max-files", type=int, help="keep fixes that change at most this many existing files")
+    parser.add_argument("--max-per-repo", type=int, default=100, help="most recent first")
+    args = parser.parse_args()
+
+    out_file = Path(__file__).parent / f"{args.name}_issues.parquet"
+    split_file = Path(__file__).parent / f"{args.name}_split.json"
+    if out_file.exists():
+        sys.exit(f"{out_file} already exists. Re-mining would change the set and break every number measured on it.")
     load_dotenv()
     token = os.environ.get("GITHUB_TOKEN", "")
     if not token:
@@ -179,12 +212,12 @@ def main():
 
     rows = []
     with httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=60, follow_redirects=True) as client:
-        for repo in repos:
-            rows += mine_repo(client, repo)
+        for repo in args.repos:
+            rows += mine_repo(client, repo, args.max_per_repo, args.min_files, args.max_files)
 
-    pq.write_table(pa.Table.from_pylist(rows), OUT_FILE)
-    SPLIT_FILE.write_text(json.dumps({"gsoc": sorted(r["instance_id"] for r in rows)}, indent=1) + "\n")
-    print(f"saved {len(rows)} instances to {OUT_FILE} and {SPLIT_FILE}")
+    pq.write_table(pa.Table.from_pylist(rows), out_file)
+    split_file.write_text(json.dumps({args.name: sorted(r["instance_id"] for r in rows)}, indent=1) + "\n")
+    print(f"saved {len(rows)} instances to {out_file} and {split_file}")
 
 
 if __name__ == "__main__":
