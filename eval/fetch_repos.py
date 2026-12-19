@@ -49,7 +49,7 @@ RETRY_WAITS = [10, 30, 60, 120, 180]  # seconds between attempts on a flaky conn
 STEP_TIMEOUT = 600  # seconds: a git step that takes longer is assumed stuck, killed and retried
 
 
-def git(*args: str, cwd: Path | None = None) -> str:
+def git(*args: str, cwd: Path | None = None, timeout: int = STEP_TIMEOUT) -> str:
     # http.version=HTTP/1.1: the default HTTP/2 tends to drop long transfers on a weak link.
     # lowSpeedLimit/Time: abort a transfer that stays under 1 KB/s for 60 s. Without these,
     # git waits forever on a silent connection (one sphinx checkout hung for 75 minutes).
@@ -58,9 +58,10 @@ def git(*args: str, cwd: Path | None = None) -> str:
         "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", *args,
     ]
     try:
-        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=STEP_TIMEOUT, check=False)
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                                timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"git {' '.join(args)} timed out after {STEP_TIMEOUT}s")
+        raise RuntimeError(f"git {' '.join(args)} timed out after {timeout}s")
     if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout

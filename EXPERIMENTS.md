@@ -2,6 +2,34 @@
 
 Every change that could affect retrieval quality gets a row here: what changed, the metric before → after, and notes. The primary metric is file-level recall@k on the eval set (built on Days 4-5). Until then, entries are sanity checks, not results.
 
+## 2026-12-19: Co-change: files that changed together in past commits: rejected on the test set
+
+Idea: search finds the file whose words match the issue; its partners may share no words with it, but the repo's history shows they change together. `src/repo_intel/cochange.py` reads the commits before the fix (one change = one commit on the main line; changes of over 30 files ignored) and scores each file by the share of the seeds' past changes that touched it too, small changes counting more.
+
+**Locked before the test run** (chosen on multidev + SWE-bench dev): `fuse-5`. The seeds are the top 5 code files, which never move; the partner ranking is a third vote in Reciprocal Rank Fusion for the code files below them and for the docs list. The number of files shown stays the same.
+
+Pass rule, also fixed before the run, on the 300 gsoc fixes: mean file recall@10 goes up with a 95% interval above 0, and the single-file fixes do not get significantly worse. Otherwise it is not added to the tool.
+
+**Result: it failed the rule, so it is not in the tool.** Mean file recall, production → co-change (k code files + 3 docs files):
+
+| Set | Top 3 | Top 10 | Won / lost at 10 |
+|---|---|---|---|
+| multidev (180, tuned on) | 46.9% → 48.6% | 63.9% → **68.2%** | 37 / 15, p = 0.003 |
+| SWE-bench dev (117, no-harm check) | 82.1% → 82.1% | 89.7% → 92.3% | 4 / 1 |
+| **gsoc (300, run once)** | 78.1% → **73.7%** | 85.0% → **81.9%**, −3.1 [−6.3, +0.1] | 16 / 29, p = 0.07 |
+| gsoc, single-file fixes (213) | 87.3% → 81.7% | 90.1% → 85.0%, −5.2 [−9.4, −1.4] | 4 / 15, p = 0.02 |
+| gsoc, multi-file fixes (87) | 55.4% → 54.3% | 72.4% → 74.4% | 12 / 14 |
+
+Why: the docs list. In a fix that changes only docs, the top code files are not part of the answer, so their partners push the right page out of the 3-file list: the 31 docs-only fixes fell from 64.5% to 22.3% (3 won, 18 lost). The 238 code-only fixes went 90.8% → 91.9% at top 10 (7 won, 4 lost): no harm, but no clear gain either.
+
+What went wrong in the method: the no-harm check could not see this. SWE-bench dev has no docs answers at all, and multidev has only 14 docs-only fixes, all multi-file. A check set must contain the kinds of cases a change can break.
+
+Other variants, on multidev: a separate list of 3 partners loses to just showing 3 more code files at top 3 and 5 (top 3: 56.1% at best against 57.2%); giving partners the last slots is no better than production; seeding from the top file alone hurts (SWE-bench dev top 10: 89.7% → 82.1%). Scoring: share of the seed's changes and cosine were tried too; counting small changes more was best at top 10.
+
+Untested: partners for code files only. The code-only row above hints at what it would do, but the gsoc set has now been looked at for this question, so a fair test needs new fixes.
+
+Leakage: no fix's own pull request appears in the history read for it (checked for all 480 mined fixes). Scripts: `eval/fetch_history.py`, `save_rankings.py`, `run_cochange_eval.py`; results: `eval/results/cochange-fuse-5_{multidev,gsoc}.jsonl`.
+
 ## 2026-12-19: A tuning set for multi-file fixes, and its baseline
 
 Why: search usually finds one file of a multi-file fix and misses the others. Ideas against that need a set to tune on: SWE-bench Lite has only single-file fixes, and the gsoc set (87 multi-file fixes) is test-only.
